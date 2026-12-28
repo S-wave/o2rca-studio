@@ -19,7 +19,13 @@ The app runs in a window on the computer, or on the phone, where it gets a tile 
 
 Studio runs on Linux. It needs Python 3, GTK 4, GtkSourceView 5, gcc, gdb and FreeType.
 
-Fedora:
+One line for Fedora, Debian, Ubuntu, Arch and openSUSE. It installs what is missing, puts Studio into your apps menu, and starts it:
+
+```
+curl -fsSL https://raw.githubusercontent.com/s-wave/o2rca-studio/main/install.sh | sh
+```
+
+Or by hand, on Fedora:
 
 ```
 sudo dnf install python3-gobject gtk4 gtksourceview5 gcc gdb freetype
