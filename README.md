@@ -51,4 +51,10 @@ Studio tries `your-computer-name@172.16.42.1`, with the name you use on the comp
 
 O²RCA's shell itself is not here. `sync-shell.sh`, `test/host.sh`, `test/host-on-phone.sh` and `test/gallery.sh` need its source.
 
-The name O²RCA, its logo and Orcinus belong to O²RCA.
+## Licence
+
+Studio is under the [MIT licence](LICENSE). The apps you make with it are yours.
+The fonts, emojis and FreeType headers have [their own licences](CREDITS.md).
+The name O²RCA, its logo and Orcinus are not under the MIT licence; they belong to O²RCA.
+
+Apps made by other people are not checked or approved by O²RCA.
