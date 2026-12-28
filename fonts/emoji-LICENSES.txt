@@ -1,0 +1,8 @@
+The emojis of the shell come from two open packs, unchanged:
+
+emoji-line.ttf   OpenMoji (black), https://openmoji.org
+                 All emojis designed by OpenMoji, the open-source emoji and icon project.
+                 License: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+
+emoji-mark.ttf   Noto Emoji, https://github.com/googlefonts/noto-emoji
+                 License: SIL Open Font License 1.1 (emoji-OFL.txt)

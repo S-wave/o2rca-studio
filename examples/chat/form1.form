@@ -1,0 +1,34 @@
+form form1
+  title "chat"
+  size 1080 2162
+  load form1_load
+
+label about
+  at 55 330 970 140
+  text "Matrix is an open network for chats. Sign in with an account you have there."
+  shade 150
+
+textbox server
+  at 55 500 970 110
+  hint "server, for example matrix.org"
+
+textbox who
+  at 55 630 970 110
+  hint "user name"
+
+textbox secret
+  at 55 760 970 110
+  hint "password"
+  password 1
+  click enter_click
+
+button enter
+  at 55 900 470 132
+  text "sign in"
+  filled 1
+  click enter_click
+
+progress busy
+  at 55 1060 970 60
+  value -1
+  visible 0

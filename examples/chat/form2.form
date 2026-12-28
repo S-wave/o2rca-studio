@@ -1,0 +1,17 @@
+form form2
+  title "rooms"
+  size 1080 2162
+
+drawlist rooms
+  at 55 330 970 1620
+  interval 150
+  anchor left,top,right,bottom
+  paint rooms_paint
+  changed rooms_changed
+
+row leave
+  at 55 1990 970 130
+  text "sign out"
+  icon off
+  anchor left,right,bottom
+  click leave_click

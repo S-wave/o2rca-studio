@@ -1,0 +1,6 @@
+build/
+__pycache__/
+test/tmp*/
+test/*.txt
+test/tmp-*/
+test/tmp*

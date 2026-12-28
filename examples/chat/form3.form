@@ -1,0 +1,24 @@
+form form3
+  title "room"
+  size 1080 2162
+  load form3_load
+
+drawlist talk
+  at 55 330 970 1660
+  stay 1
+  anchor left,top,right,bottom
+  paint talk_paint
+  measure talk_measure
+
+textbox say
+  at 55 2010 840 110
+  hint "a message"
+  anchor left,right,bottom
+  click send_click
+
+round send
+  at 910 2005 120 120
+  icon send
+  filled 1
+  anchor right,bottom
+  click send_click

@@ -1,0 +1,22 @@
+form form2
+  title "album"
+  size 1080 2162
+  load form2_load
+
+picture cover
+  at 55 330 330 330
+
+label title
+  at 415 330 610 180
+  fontsize 8
+
+label artist
+  at 415 540 610 100
+  shade 150
+
+drawlist songs
+  at 55 700 970 1430
+  interval 120
+  anchor left,top,right,bottom
+  paint songs_paint
+  changed songs_changed

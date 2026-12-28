@@ -1,0 +1,23 @@
+"""The hints of the code editor with a real keyboard on a hidden desktop: what they show, Tab, the arrows, Esc, the brackets."""
+from pathlib import Path
+src = (Path(__file__).resolve().parent / 'mouse-test.py').read_text().split("click(*spot(rows['button']))")[0].replace("'tmp-mouse'", "'tmp-hints'")
+exec(compile(src, 'mouse-test.py', 'exec'))
+def picture(win, name):
+    q = Gtk.WidgetPaintable.new(win); sn = Gtk.Snapshot(); q.snapshot(sn, win.get_width(), win.get_height()); win.get_renderer().render_texture(sn.to_node(), None).save_to_png(str(T / name))
+go(*spot(rows['slider'])); spin(1.7); ok('a tip', w.tip); picture(w.tip, 'tip-slider.png'); go(*spot(rows['list'])); spin(1.7); picture(w.tip, 'tip-list.png'); w.tip_away()
+for kind in ('slider', 'label', 'button'): c.form.add(kind, 60, 300)
+w.project.save(); w.wire(c.form, c.form.control('slider1'), 'changed'); spin(.5); v = w.view('form1'); o = v.offers; t = lambda: w.text('form1'); ok('the code', w.current() == ('code', 'form1') and v.has_focus())
+ok('nothing yet', not o.pop); typ('s'); spin(.1); ok('one letter is too few', not o.pop); typ('et_t'); spin(.15); ok('a list: ' + str([h.name for h in o.hints][:3]), o.pop and o.pop.get_mapped() and o.hints[0].name == 'set_text'); picture(o.pop, 'list.png')
+key(Gdk.KEY_Tab); spin(.2); ok('Tab puts it in: ' + repr(t()[-40:]), '\tset_text();\n' in t() and '\t\t' not in t()); ok('its arguments', o.pop and not o.hints); picture(o.pop, 'arguments.png')
+typ('lab'); spin(.15); ok('a control: ' + str(o.hints[:1] and o.hints[0].shown), o.hints and o.hints[0].name == 'label1'); picture(o.pop, 'control.png'); key(Gdk.KEY_Tab); spin(.1); ok('without brackets', 'set_text(label1);' in t())
+typ(', "%d", sender->'); spin(.15); ok('fields at once: ' + str([h.name for h in o.hints][:4]), o.hints and o.hints[0].name == 'value'); picture(o.pop, 'fields.png'); typ('va'); key(Gdk.KEY_Tab); spin(.1); typ(');'); spin(.1); ok('the brackets are not doubled: ' + repr(t()[-60:]), 'set_text(label1, "%d", sender->value);\n' in t())
+typ('\n'); spin(.1); ok('closed', not o.pop); typ('toa'); spin(.1); key(Gdk.KEY_Tab); spin(.1); typ('"set_te'); spin(.15); ok('no list inside a text', not o.hints); typ('"'); key(Gdk.KEY_Tab); spin(.1); typ('\n'); ok('Tab goes behind the brackets: ' + repr(t()[-60:]), '\ttoast("set_te");\n' in t())
+typ('toa'); spin(.1); key(Gdk.KEY_Tab); spin(.1); typ('"%s", list_te'); spin(.1); key(Gdk.KEY_Tab); spin(.1); typ('list1, 0'); key(Gdk.KEY_Escape); key(Gdk.KEY_Tab); key(Gdk.KEY_Tab); typ('\n'); spin(.1); ok('one in another: ' + repr(t()[-60:]), '\ttoast("%s", list_text(list1, 0));\n' in t())
+typ('list'); spin(.15); n0 = o.hints[1].name; key(Gdk.KEY_Down); spin(.1); ok('the arrow', o.at == 1); picture(o.pop, 'second.png'); key(Gdk.KEY_Return); spin(.1); ok('Enter after an arrow: ' + n0, n0 + '(' in t()); w.b = w.buffer('form1'); typ(');\n')
+typ('butt'); spin(.15); ok('open', o.pop); key(Gdk.KEY_Escape); spin(.1); ok('Esc', not o.pop and '\tbutt' in t()); typ('\n'); spin(.1); ok('Enter alone is a new line', 'butt\n' in t()); key(Gdk.KEY_Tab); spin(.05); ok('Tab is a tab when nothing is offered', t().count('butt\n\t\t') == 1)
+key(Gdk.KEY_space, Gdk.KEY_Control_L); spin(.2); ok('Ctrl+Space shows all: ' + str(len(o.hints)), len(o.hints) > 80); picture(o.pop, 'all.png'); [key(Gdk.KEY_Up) for _ in range(3)]; spin(.1); ok('around the end', o.at == len(o.hints) - 3); key(Gdk.KEY_Escape); spin(.1)
+typ('toas'); spin(.15); r = o.pop.get_child().get_first_child().get_first_child(); go(*[a + b for a, b in zip(spot(v, *[float(q) for q in v.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, v.get_iter_location(w.buffer('form1').get_iter_at_mark(w.buffer('form1').get_insert())).x, v.get_iter_location(w.buffer('form1').get_iter_at_mark(w.buffer('form1').get_insert())).y)]), (0, 34))]); but(True); but(False); spin(.3); ok('a click takes it too: ' + repr(t()[-50:]), 'toast();' in t())
+key(Gdk.KEY_z, Gdk.KEY_Control_L); spin(.1); ok('one undo takes it out: ' + repr(t()[-40:]), 'toast();' not in t())
+import timeit; b = w.buffer('form1').get_text(*w.buffer('form1').get_bounds(), True) * 60; ms = timeit.timeit(lambda: o.known.at(b + '\nset_te'), number=20) * 50; ok(f'quick in a file of {b.count(chr(10))} lines: {ms:.1f} ms', ms < 16); print(f'{ms:.1f} ms a letter')
+w.show_tab('design', 'form1'); spin(.2); ok('gone with the page', not o.pop)
+print(n, 'checks,', bad, 'failed'); sys.stdout.flush(); os._exit(bad > 0)

@@ -1,0 +1,54 @@
+# O²RCA Studio
+
+A visual app builder for [O²RCA](https://o2rca.xyz), an independent Linux phone OS with its own interface.
+Draw a form, double-click a button, write what it does in C, press F5.
+
+![The designer: a tea timer with Orcinus](pictures/studio-design.webp)
+
+The app runs in a window on the computer, or on the phone, where it gets a tile next to the system's own.
+
+- **43 parts**, the ones O²RCA's own pages are made of: tiles, lists, tabs, charts, a chat, music controls, an empty canvas, and Orcinus, who says what you tell him.
+- **More than buttons:** internet, sound, GPS, pinch, notifications, going on in the background. Python can run beside the C.
+- **Portrait and landscape:** design one and Studio arranges the other.
+- **Hints while you type**, mistakes marked before you run, breakpoints, and crash reports that name the line.
+- **Help inside** (F1): C from the beginning, every part and every function, with examples that a test compiles.
+
+![The code: 36 lines of C](pictures/studio-code.webp)
+
+## Start it
+
+Studio runs on Linux. It needs Python 3, GTK 4, GtkSourceView 5, gcc, gdb and FreeType.
+
+Fedora:
+
+```
+sudo dnf install python3-gobject gtk4 gtksourceview5 gcc gdb freetype
+```
+
+Then:
+
+```
+git clone https://github.com/S-wave/o2rca-studio
+cd o2rca-studio
+./studio.sh
+```
+
+You don't need the phone to make and try an app. `examples/` has a music player, a map and a chat; the start page makes you a copy of each.
+
+## With the phone
+
+For running on the phone and for *Put on phone* you need a phone with O²RCA on it, connected by USB and reachable by ssh with a key.
+Studio tries `your-computer-name@172.16.42.1`, with the name you use on the computer. For anything else, write one way a line, as ssh would be told, into `~/.config/o2rca-studio-phone`.
+*Phone screen* also needs GStreamer.
+
+**An app runs as root on the phone.** It may do whatever the system may do, so put only apps there that you trust.
+
+## More
+
+- [How it works](HOW-IT-WORKS.md): the files, the runtime, the tests.
+- [The help as text](help/), and [all of it on one page](help/o2rca-studio-help.html).
+- [What is not ours](CREDITS.md): fonts, emojis, FreeType.
+
+O²RCA's shell itself is not here. `sync-shell.sh`, `test/host.sh`, `test/host-on-phone.sh` and `test/gallery.sh` need its source.
+
+The name O²RCA, its logo and Orcinus belong to O²RCA.

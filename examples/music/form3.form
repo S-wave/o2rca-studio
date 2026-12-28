@@ -1,0 +1,33 @@
+form form3
+  title ""
+  size 1080 2162
+  load form3_load
+
+picture cover
+  at 55 200 970 970
+  filled 1
+
+label title
+  at 55 1210 970 80
+  fontsize 9
+
+label artist
+  at 55 1300 970 60
+  shade 150
+
+wave wave
+  at 55 1390 970 130
+
+seek seek
+  at 55 1560 970 130
+  value 72
+  max 240
+  changed seek_changed
+
+media media
+  at 55 1750 970 200
+  click media_click
+
+timer beat
+  interval 50
+  tick beat_tick

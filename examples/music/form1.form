@@ -1,0 +1,30 @@
+form form1
+  title "music"
+  size 1080 2162
+  load form1_load
+
+textbox search
+  at 55 330 970 110
+  hint "search free music"
+  icon globe
+  anchor left,top,right
+  click search_click
+
+label note
+  at 55 460 970 46
+  shade 150
+
+drawlist albums
+  at 55 520 970 1450
+  interval 170
+  anchor left,top,right,bottom
+  paint albums_paint
+  changed albums_changed
+
+row now
+  at 55 1990 970 140
+  sub "playing"
+  icon sound
+  anchor left,bottom,right
+  visible 0
+  click now_click

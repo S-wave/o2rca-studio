@@ -1,0 +1,46 @@
+form form1
+  title ""
+  size 1080 2162
+  load form1_load
+
+canvas map
+  at 0 0 1080 2162
+  anchor left,top,right,bottom
+  paint map_paint
+  touch map_touch
+  pinch map_pinch
+
+textbox search
+  at 55 130 970 110
+  hint "search a place"
+  icon globe
+  anchor left,top,right
+  click search_click
+
+list places
+  at 55 250 970 624
+  filled 1
+  anchor left,top,right
+  visible 0
+  changed places_changed
+
+round me_button
+  at 905 1540 120 120
+  icon pin
+  filled 1
+  anchor right,bottom
+  click me_button_click
+
+button closer
+  at 905 1700 120 120
+  text "+"
+  fontsize 9
+  anchor right,bottom
+  click closer_click
+
+button further
+  at 905 1840 120 120
+  text "-"
+  fontsize 9
+  anchor right,bottom
+  click further_click
