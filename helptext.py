@@ -46,6 +46,8 @@ def read():
                 j = next(j for j in range(i, len(lines)) if lines[j] == '```')
                 pages[-1].blocks.append(('code', '\n'.join(lines[i:j]), l[3:]))
                 i = j + 1
+            elif l.startswith('## '):
+                pages[-1].blocks.append(('h', l[3:]))
             elif l.startswith('# '):
                 pages.append(Page(l[2:], section))
             elif m := re.match(r'(kind|keys|use): (.*)', l):

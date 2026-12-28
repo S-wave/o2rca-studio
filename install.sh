@@ -125,7 +125,7 @@ main() {
 [Desktop Entry]
 Type=Application
 Name=O²RCA Studio
-Comment=Draw a form, write C, press F5
+Comment=Draw a form, write C or C#, press F5
 Exec="$to/studio.sh"
 Icon=$to/icon.svg
 Categories=Development;IDE;

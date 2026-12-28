@@ -37,7 +37,7 @@ struct Control {
     double pinch; int pinch_x, pinch_y, pan_x, pan_y;   /* canvas, in its Pinch event: grew by this much since the last one, around here, and moved */
     void *tag;                 /* yours */
     /* the rest is the runtime's */
-    char **items; int align, heading, icon, anchor, password, dx, dy, dw, dh, lx, ly, lw, lh, only, room, pin, letters, grip, goal, known, stay; double hue[3]; char *unit, *picture, *hint; double *rows_at; Handler on_measure; int face, shown, told, talks; double since, blink, blinks; char *saying;
+    char **items; int align, heading, icon, anchor, password, dx, dy, dw, dh, lx, ly, lw, lh, only, room, pin, letters, grip, goal, known, stay; double hue[3]; char *unit, *picture, *hint; double *rows_at; Handler on_measure; int face, shown, told, talks; double since, blink, blinks; char *saying; int put[5];
     double scroll, speed, next; Handler on_click, on_changed, on_tick, on_paint, on_touch, on_pinch;
 };
 struct Form { const char *name; char *title; int w, h; void *tag; Control **controls; int count; FormHandler on_load, on_close; int loaded, dw, dh, lw, lh; };

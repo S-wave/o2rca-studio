@@ -25,9 +25,9 @@ class Report:
                 i += 1
                 continue
             at = re.match(r'(.+?):(\d+)', lines[i + 1])
-            if at and Path(at[1]).name[:-2] in project.forms and Path(at[1]).name.endswith('.c'):
+            if at and Path(at[1]).stem in project.forms and Path(at[1]).suffix in ('.c', '.cs'):
                 f = Path(at[1]).name
-                step = re.sub(r'^' + re.escape(f[:-2]) + '_(?=.)', '', lines[i]) if lines[i] not in self.code(f) else lines[i], f, int(at[2])
+                step = re.sub(r'^' + re.escape(Path(f).stem) + '_(?=.)', '', lines[i]) if lines[i] not in self.code(f) else lines[i], f, int(at[2])
                 if step not in self.steps[-1:]:
                     self.steps.append(step)
             i += 2

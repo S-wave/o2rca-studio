@@ -52,8 +52,9 @@ def build():
 
 def place(program, m):
     """o2-fell 11 a1 b2 -> o2-fell-at 11 form1.c 23"""
-    at = subprocess.run(['addr2line', '-e', str(program), *m[2].split()], capture_output=True, text=True).stdout if m[2] else ''
-    names = {Path(p).name for p, _ in JOB['files']} - {'app.gen.c'}
+    at = subprocess.run(['addr2line', '-i', '-e', str(program), *m[2].split()], capture_output=True, text=True).stdout if m[2] else ''
+    names = {Path(p).name for p, _ in JOB['files']} - {'app.gen.c', 'cs.gen.c'}
+    names |= {n + 's' for n in names}   # form1.c, and form1.cs it came from
     f, n = next(((Path(f).name, n) for f, n in re.findall(r'^(.+):(\d+)', at, re.M) if Path(f).name in names), ('-', '0'))
     return f'o2-fell-at {m[1]} {f} {n}\n'
 

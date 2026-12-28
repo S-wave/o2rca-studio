@@ -11,6 +11,7 @@ import phone as Far
 import project as P
 from helpwin import HelpWindow
 import hints
+import sharp
 from phonescreen import PhoneScreen
 from reports import Reports
 import debugger
@@ -742,6 +743,8 @@ class Canvas(Gtk.Widget):
 class Studio(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title='O²RCA Studio', default_width=1500, default_height=940, css_classes=['studio'], icon_name='o2rca-studio')
+        self.asked_on_phone, self.shown_files = None, []
+        Far.asking = lambda text: GLib.idle_add(self.phone_asks, text)
         self.far_screen = None
         self.project, self.tool, self.copied, self.canvases, self.code, self.pages, self.run, self.busy, self.unsaved, self.events_shown, self.filling = None, None, [], {}, {}, {}, None, False, set(), False, False
         bar = Gtk.HeaderBar()
@@ -830,6 +833,12 @@ class Studio(Gtk.ApplicationWindow):
         self.tabs.connect('switch-page', lambda n, w, i: GLib.idle_add(self.tab_shown))
         self.errors = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.errors.connect('row-activated', lambda l, r: r.where[1] and self.goto(*r.where))
+        menu = Gtk.GestureClick(button=3)
+        menu.connect('pressed', lambda g, n, x, y: self.error_menu(x, y))
+        self.errors.add_controller(menu)
+        keys = Gtk.EventControllerKey()
+        keys.connect('key-pressed', lambda c, val, code, state: bool(val in (Gdk.KEY_c, Gdk.KEY_C) and state & Gdk.ModifierType.CONTROL_MASK and (r := self.errors.get_selected_row()) and (self.copy_errors([r]) or True)))
+        self.errors.add_controller(keys)
         self.out = Gtk.TextView(editable=False, monospace=True, left_margin=12, top_margin=8, wrap_mode=Gtk.WrapMode.WORD_CHAR, css_classes=['code'])
         self.bottom = Gtk.Notebook(show_border=False, height_request=190)
         self.errors_label = Gtk.Label(label='Error list')
@@ -879,10 +888,10 @@ class Studio(Gtk.ApplicationWindow):
             if folder.exists():
                 return f'There is already an app called "{name}".'
             APPS.mkdir(parents=True, exist_ok=True)
-            self.load(P.Project.new(folder, name))
-        self.ask('A new app', 'its name', 'Make it', make)
+            self.load(P.Project.new(folder, name, self.picked == 0))
+        self.ask('A new app', 'its name', 'Make it', make, pick=['written in C#', 'written in C'])
 
-    def ask(self, title, hint, label, done, text=''):
+    def ask(self, title, hint, label, done, text='', pick=None):
         w = Gtk.Window(title=title, transient_for=self, modal=True, default_width=380, css_classes=['studio'], resizable=False)
         b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18, margin_start=18, margin_end=18, css_classes=['welcome'])
         e, wrong, ok = Gtk.Entry(placeholder_text=hint, text=text), Gtk.Label(xalign=0, wrap=True, css_classes=['error'], visible=False), Gtk.Button(label=label, css_classes=['start'])
@@ -892,10 +901,14 @@ class Studio(Gtk.ApplicationWindow):
             if not bad:
                 w.destroy()
         e.connect('activate', go), ok.connect('clicked', go)
+        self.picked = 0
+        if pick:
+            which = Gtk.DropDown.new_from_strings(pick)
+            which.connect('notify::selected', lambda d, p: setattr(self, 'picked', d.get_selected()))
         esc = Gtk.EventControllerKey()
         esc.connect('key-pressed', lambda c, v, *a: v == Gdk.KEY_Escape and (w.destroy() or True))
         w.add_controller(esc)
-        b.append(e), b.append(wrong), b.append(ok), w.set_child(b), w.present()
+        b.append(e), pick and b.append(which), b.append(wrong), b.append(ok), w.set_child(b), w.present()
         self.asking = (w, e, go)
 
     def open_app(self):
@@ -937,20 +950,40 @@ class Studio(Gtk.ApplicationWindow):
     def tell(self, title, text):
         Gtk.AlertDialog(message=title, detail=text).show(self)
 
+    def phone_asks(self, text):
+        """The first time, the phone asks its owner about this computer: a window with the same number, until it is answered there."""
+        if self.asked_on_phone:
+            self.asked_on_phone.destroy()
+            self.asked_on_phone = None
+        if text and (number := re.search(r'\b\d{4}\b', text)):
+            w = Gtk.Window(title='Look at your phone', transient_for=self, modal=True, default_width=420, css_classes=['studio'], resizable=False)
+            b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=24, margin_bottom=24, margin_start=24, margin_end=24, css_classes=['welcome'])
+            big = Gtk.Label(css_classes=['phone-number'], label=number[0])
+            b.append(Gtk.Label(label='Your phone asks whether to let this computer in.', wrap=True, xalign=0)), b.append(big)
+            b.append(Gtk.Label(label='Tap Allow there if it shows the same number. It asks only once. The phone has to be unlocked.', wrap=True, xalign=0, css_classes=['dim']))
+            w.set_child(b), w.present()
+            self.asked_on_phone = w
+        return False
+
     def fill_files(self):
+        self.shown_files = self.project.others()
         while r := self.files.get_first_child():
             self.files.remove(r)
         for n in self.project.forms:
-            for what, label in (('design', f'{n}.form' + ('   (starts first)' if n == self.project.start else '')), ('code', f'     {n}.c')):
+            for what, label in (('design', f'{n}.form' + ('   (starts first)' if n == self.project.start else '')), ('code', f'     {self.project.code_path(n).name}')):
                 r = Gtk.ListBoxRow(child=Gtk.Label(label=label, xalign=0))
                 r.what = (what, n)
                 if what == 'design':
                     menu = Gtk.GestureClick(button=3)
                     menu.connect('pressed', lambda g, k, x, y, r=r, n=n: self.popup(r, x, y, [('Start with this form', lambda: self.start_with(n)), ('Remove from the app', lambda: self.drop_form(n))]))
                     r.add_controller(menu)
+                else:
+                    menu = Gtk.GestureClick(button=3)
+                    menu.connect('pressed', lambda g, k, x, y, r=r, n=n: self.popup(r, x, y, [('Write it in C' if self.sharp(n) else 'Write it in C#', lambda: self.other_language(n))]))
+                    r.add_controller(menu)
                 self.files.append(r)
         for n in self.project.others():
-            r = Gtk.ListBoxRow(child=Gtk.Label(label=n, xalign=0))
+            r = Gtk.ListBoxRow(child=Gtk.Label(label=n + (f'   (made from {n}s)' if self.project.made(n) else ''), xalign=0))
             r.what = ('code', n)
             self.files.append(r)
 
@@ -975,13 +1008,32 @@ class Studio(Gtk.ApplicationWindow):
             self.project.start = next(iter(self.project.forms))
         self.project.save()
         self.fill_files()
-        self.say(f'{n} is out of the app. {n}.form and {n}.c are still in the folder.')
+        self.say(f'{n} is out of the app. {n}.form and {self.project.code_path(n).name} are still in the folder.')
 
-    def add_form(self):
-        f = self.project.add_form()
+    def sharp(self, form):
+        """Whether a form is written in C#."""
+        return bool(form in self.project.forms and self.project.code_path(form).suffix == '.cs')
+
+    def add_form(self, sharp=None):
+        """In the language of the form that is open, or in the other one."""
+        now = self.current()[1]
+        f = self.project.add_form(self.sharp(now if now in self.project.forms else self.project.start) if sharp is None else sharp)
         self.fill_files()
         self.show_tab('design', f.name)
-        self.say(f'Show it from your code with: #include "{f.name}.h" and show_form({f.name});')
+        self.say(f'Show it from your code with: {f.name}.Show(); in C#, #include "{f.name}.h" and show_form({f.name}); in C')
+
+    def other_language(self, n):
+        """A form that has no code yet can still change its language."""
+        old, sharp = self.project.code_path(n), self.sharp(n)
+        if self.text(n).strip() not in ('', P.Project.blank(n).strip(), P.Project.blank(n, True).strip()):
+            return self.say(f'{old.name} has code in it already. Only an empty form can change its language.')
+        if p := self.pages.pop(('code', n), None):
+            self.tabs.remove_page(self.tabs.page_num(p))
+        self.code.pop(n, None), self.unsaved.discard(n)
+        old.unlink()
+        (self.project.folder / f'{n}{".c" if sharp else ".cs"}').write_text(P.Project.blank(n, not sharp))
+        self.fill_files()
+        self.show_tab('code', n)
 
     def add_python(self):
         n = self.project.add_python()
@@ -1011,7 +1063,7 @@ class Studio(Gtk.ApplicationWindow):
         return page
 
     def tab_name(self, what, form):
-        return f'{form} [Design]' if what == 'design' else (form if '.' in form else f'{form}.c') + ('*' if form in self.unsaved else '')
+        return f'{form} [Design]' if what == 'design' else (form if '.' in form else self.project.code_path(form).name) + ('*' if form in self.unsaved else '')
 
     def current(self):
         i = self.tabs.get_current_page()
@@ -1106,6 +1158,12 @@ class Studio(Gtk.ApplicationWindow):
         if not form or form not in self.project.forms:
             return 'Open a form first'
         b, f = self.buffer(form), self.project.forms[form]
+        if self.sharp(form):
+            text = text if sharp.in_c(text) != text else sharp.in_sharp(text)
+        else:
+            text = sharp.in_c(text)
+        if not text:
+            return 'Only for C' if self.sharp(form) else 'Only for C#'
         if not H.whole(text):
             a = b.get_iter_at_mark(b.get_insert())
             before = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'', '', b.get_text(b.get_start_iter(), a, True), flags=re.S)
@@ -1138,7 +1196,7 @@ class Studio(Gtk.ApplicationWindow):
             if form in self.canvases:
                 self.canvases[form].changed()
             self.dirty(form), self.fill_grid()
-            self.goto(f'{form}.c', at + 1)
+            self.goto(self.project.code_path(form).name, at + 1)
             self.say('Inserted.' + (f' Not on this form: {", ".join(dict.fromkeys(missing))}.' if missing else ''))
             return 'Inserted'
         self.show_tab('code', form)
@@ -1146,7 +1204,7 @@ class Studio(Gtk.ApplicationWindow):
 
     def buffer(self, form):
         if form not in self.code:
-            b = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language('python3' if form.endswith('.py') else 'c' if form.endswith(('.c', '.h')) or '.' not in form else 'json' if form.endswith('.json') else 'text'), style_scheme=self.scheme(), highlight_matching_brackets=True)
+            b = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language('python3' if form.endswith('.py') else 'c-sharp' if form.endswith('.cs') or self.sharp(form) else 'c' if form.endswith(('.c', '.h')) or '.' not in form else 'json' if form.endswith('.json') else 'text'), style_scheme=self.scheme(), highlight_matching_brackets=True)
             b.begin_irreversible_action()
             b.set_text(self.project.code_path(form).read_text())
             b.end_irreversible_action()
@@ -1157,16 +1215,19 @@ class Studio(Gtk.ApplicationWindow):
                 if n <= b.get_line_count():
                     b.create_source_mark(None, 'break', b.get_iter_at_line(n - 1)[1])
             b.checks = 0
-            b.connect('changed', lambda b: self.typed(form, b))
+            b.on_typed = b.connect('changed', lambda b: self.typed(form, b))
             self.code[form] = b
         return self.code[form]
 
     def code_page(self, form):
         b = self.buffer(form)
         v = GtkSource.View(buffer=b, show_line_numbers=True, auto_indent=True, highlight_current_line=True, tab_width=4, insert_spaces_instead_of_tabs=False, smart_backspace=True, monospace=True, left_margin=8, top_margin=8, css_classes=['code'])
-        if form.endswith(('.c', '.h')) or '.' not in form:
-            v.offers = hints.Offers(self, v, hints.Known(self.project))
-        if form.endswith('.c') or '.' not in form:
+        made = self.project.made(form)
+        if made:   # form1.c, from form1.cs: to look at
+            v.set_editable(False)
+        elif form.endswith(('.c', '.h', '.cs')) or '.' not in form:
+            v.offers = hints.Offers(self, v, (hints.Sharp if form.endswith('.cs') or self.sharp(form) else hints.Known)(self.project))
+        if form.endswith(('.c', '.cs')) and not made or '.' not in form:
             for kind, icon, shade, first in (('break', 'media-record-symbolic', None, 1), ('here', 'media-playback-start-symbolic', .27, 3), ('caller', 'go-next-symbolic', .17, 2)):
                 look = GtkSource.MarkAttributes(icon_name=icon)
                 if shade:
@@ -1206,7 +1267,7 @@ class Studio(Gtk.ApplicationWindow):
         for t in ('error', 'warning'):
             b.remove_tag_by_name(t, b.get_start_iter(), b.get_end_iter())
         for f, line, col, kind, text in found:
-            if f == f'{form}.c' and line:
+            if f == self.project.code_path(form).name and line:
                 ok, a = b.get_iter_at_line_index(line - 1, max(0, col - 1))
                 if not ok:
                     ok, a = b.get_iter_at_line(line - 1)
@@ -1225,6 +1286,8 @@ class Studio(Gtk.ApplicationWindow):
 
     def write_code(self):
         for n, b in self.code.items():
+            if self.project.made(n):
+                continue
             p, t = self.project.code_path(n), self.text(n)
             if not p.exists() or p.read_text() != t:
                 p.write_text(t)
@@ -1243,10 +1306,12 @@ class Studio(Gtk.ApplicationWindow):
         return True
 
     def goto(self, file, line, fell=False):
-        form = file[:-2]
+        form = file.rpartition('.')[0]
+        if form in self.project.forms and self.project.code_path(form).name != file:   # form1.c, opened to look at what form1.cs became
+            form = file
         if form not in self.project.forms:
             form = file
-            if not file.endswith('.c') or not (self.project.folder / file).exists():
+            if not file.endswith(('.c', '.cs')) or not (self.project.folder / file).exists():
                 return
         self.show_tab('code', form)
         b, v = self.buffer(form), self.view(form)
@@ -1275,10 +1340,10 @@ class Studio(Gtk.ApplicationWindow):
             canvas.changed()
         if not (m := re.search(rf'\bvoid\s+{re.escape(name)}\s*\(', self.text(form.name))):
             b = self.buffer(form.name)
-            b.insert(b.get_end_iter(), P.handler_stub(name, c is None))
+            b.insert(b.get_end_iter(), P.handler_stub(name, c is None, self.sharp(form.name)))
             m = re.search(rf'\bvoid\s+{re.escape(name)}\s*\(', self.text(form.name))
         at = self.text(form.name).count('\n', 0, m.start())
-        self.goto(f'{form.name}.c', at + 3)
+        self.goto(self.project.code_path(form.name).name, at + 3)
         self.fill_grid()
 
     # ---- toolbox and properties
@@ -1289,10 +1354,13 @@ class Studio(Gtk.ApplicationWindow):
             self.tip_timer = 0
             self.help_pages = getattr(self, 'help_pages', None) or {p.kind: p for p in H.read() if p.kind}
             words, code = H.tip(self.help_pages[row.kind])
+            now = self.current()[1] if self.project else None
+            as_sharp = now and self.sharp(now if now in self.project.forms else self.project.start) and sharp.in_sharp(code)
+            code = as_sharp or code
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=['tip'])
             text = Gtk.Label(xalign=0, wrap=True, max_width_chars=52)
             text.set_markup(H.marks(words, '<span font_family="monospace" foreground="#fff">%s</span>', '<b>%s</b>'))
-            b = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language('c'), style_scheme=self.scheme(), highlight_matching_brackets=False)
+            b = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language('c-sharp' if as_sharp else 'c'), style_scheme=self.scheme(), highlight_matching_brackets=False)
             b.set_text(code.replace('\t', '    '))
             b.ensure_highlight(*b.get_bounds())
             code_ = Gtk.Label(xalign=0, css_classes=['code'])   # a text view would take the focus, and the pop-up would close
@@ -1536,7 +1604,7 @@ class Studio(Gtk.ApplicationWindow):
         c['name'] = new
         canvas.sel = [new]
         for n in self.project.forms:   # the code follows
-            a, b = (old, new) if n == form.name else (f'{form.name}_{old}', f'{form.name}_{new}')
+            a, b = (old, new) if n == form.name else (f'{form.name}.{old}', f'{form.name}.{new}') if self.sharp(n) else (f'{form.name}_{old}', f'{form.name}_{new}')
             t = self.text(n)
             if (r := P.rename_in_code(t, a, b)) != t:
                 buf = self.buffer(n)
@@ -1572,7 +1640,25 @@ class Studio(Gtk.ApplicationWindow):
             b.delete(b.get_start_iter(), a)
         GLib.idle_add(lambda: self.out.scroll_to_iter(b.get_end_iter(), 0, False, 0, 0) and False)
 
+    def copy_errors(self, rows):
+        self.get_clipboard().set('\n'.join(r.said for r in rows))
+        self.say('The error is copied.' if len(rows) == 1 else f'{len(rows)} errors are copied.')
+
+    def error_menu(self, x, y):
+        r, all = self.errors.get_row_at_y(int(y)), []
+        while o := self.errors.get_row_at_index(len(all)):
+            all.append(o)
+        if r:
+            self.errors.select_row(r)
+        if all:
+            self.popup(self.errors, x, y, ([('Copy', lambda: self.copy_errors([r]))] if r else []) + ([('Copy all', lambda: self.copy_errors(all))] if len(all) > 1 or not r else []))
+
     def show_problems(self, found):
+        for n, b in self.code.items():   # what was made anew while it is open
+            if self.project and self.project.made(n) and (t := self.project.code_path(n).read_text()) != self.text(n):
+                b.handler_block(b.on_typed), b.set_text(t), b.handler_unblock(b.on_typed)
+        if self.project and self.project.sharps() and self.shown_files != self.project.others():
+            self.fill_files()
         while r := self.errors.get_first_child():
             self.errors.remove(r)
         for f, line, col, kind, text in found:
@@ -1580,8 +1666,11 @@ class Studio(Gtk.ApplicationWindow):
             box.append(Gtk.Label(label=kind, xalign=0, width_chars=8, css_classes=[kind]))
             box.append(Gtk.Label(label=text, xalign=0, hexpand=True, wrap=True))
             box.append(Gtk.Label(label=f'{f}  {line}' if line else f, xalign=1, css_classes=['dim']))
+            copy = Gtk.Button(label='Copy', focus_on_click=False, valign=Gtk.Align.CENTER)
+            box.append(copy)
             r = Gtk.ListBoxRow(child=box)
-            r.where = (f, line)
+            r.where, r.said = (f, line), (f'{f}, line {line}: ' if line else f'{f}: ' if f else '') + f'{kind}: {text}'
+            copy.connect('clicked', lambda w, r=r: self.copy_errors([r]))
             self.errors.append(r)
         self.errors_label.set_text(f'Error list ({len(found)})' if found else 'Error list')
         if found:
@@ -1678,7 +1767,7 @@ class Studio(Gtk.ApplicationWindow):
                             GLib.idle_add(lambda: self.show_problems(found) and False)
                             raise Far.Away('Your code has errors. They are in the Error list.')
                     else:
-                        project.headers()
+                        project.headers(), project.translate()
                         (project.folder / 'build/app.gen.c').write_text(project.glue())
                     ssh = Far.way(lambda t: GLib.idle_add(tell, t))
                     Far.push(ssh, project)
@@ -1798,7 +1887,7 @@ class Studio(Gtk.ApplicationWindow):
             (self.project.folder / 'build/breaks.json').write_text(json.dumps(kept))
         except OSError:
             pass
-        return [(form if '.' in form else form + '.c', n) for form, lines in kept.items() for n in lines if form in self.project.forms or form.endswith('.c')]
+        return [(self.project.code_path(form).name, n) for form, lines in kept.items() for n in lines if form in self.project.forms or form.endswith(('.c', '.cs'))]
 
     def toggle_break(self, form=None, line=None):
         if form is None:
@@ -1808,9 +1897,9 @@ class Studio(Gtk.ApplicationWindow):
             form = page.what[1]
             b = self.buffer(form)
             line = b.get_iter_at_mark(b.get_insert()).get_line() + 1
-        if form.endswith(('.py', '.h')) or ('.' in form and not form.endswith('.c')):
-            return self.say('Breakpoints work in C files.')
-        b, file, d = self.buffer(form), form if '.' in form else form + '.c', self.debug.d
+        if form.endswith(('.py', '.h')) or ('.' in form and not form.endswith(('.c', '.cs'))) or self.project.made(form):
+            return self.say(f'Put it into {form}s, where this comes from.' if self.project.made(form) else 'Breakpoints work in C and C# files.')
+        b, file, d = self.buffer(form), self.project.code_path(form).name, self.debug.d
         a = b.get_iter_at_line(line - 1)[1]
         if marks := b.get_source_marks_at_line(line - 1, 'break'):
             for m in marks:
@@ -1827,7 +1916,7 @@ class Studio(Gtk.ApplicationWindow):
 
     def held(self, window, pid):
         """The app stands at its very beginning and waits for the debugger."""
-        sources = {p.name for p, _ in self.project.sources()} - {'app.gen.c'}
+        sources = {p.name for p, _ in self.project.sources()} - {'app.gen.c', 'cs.gen.c'} | {p.name for p in self.project.sharps().values()}
         more = (self.breaks(), sources, self.debugger_said)
         self.debug.d = debugger.here(window.program, pid, *more) if window.program else debugger.there(window.ssh, self.project, *more)
         self.debug.show_note()

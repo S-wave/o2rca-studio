@@ -1,40 +1,23 @@
-"""The way to the phone: its debug bridge (Settings > Developer there; the o2 command uses it too), or plain ssh without it."""
-import io, json, os, subprocess, sys, tarfile
-from pathlib import Path
+"""The way to the phone: its debug bridge (bridge.py here, Settings > Developer > Let computers debug on the phone)."""
+import io, json, subprocess, tarfile
+import bridge
 import project as P
 
-WAYS = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'o2rca-studio-phone'   # one way a line, as ssh would be told
 ROOM = '.cache/o2rca-studio'
-OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=2', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=90',
-           '-o', f"ControlPath={os.environ.get('XDG_RUNTIME_DIR', '/tmp')}/o2rca-studio-%C"]
-
-
-class Away(Exception):
-    pass
-
-
-BRIDGE = Path(os.environ.get('O2_BRIDGE', P.HERE.parent / 'bridge/pc'))
-if (BRIDGE / 'bridge.py').exists():
-    sys.path.append(str(BRIDGE))
-    import bridge
-else:
-    bridge = None
+Away = bridge.Away
+asking = lambda text: None   # Studio's window sets it: the phone asks its owner something right now (text), or no longer (None)
 
 
 def way(tell=print):
     """ssh and its words for the first way that answers. tell: what the user has to do meanwhile, on the phone."""
-    if bridge:
-        try:
-            return bridge.connect(tell)
-        except bridge.Away as e:
-            raise Away(str(e))
-    ways = [w.split() for w in WAYS.read_text().splitlines() if w.strip()] if WAYS.exists() else [[os.environ.get('USER', 'user') + '@172.16.42.1']]
-    if fake := os.environ.get('O2_PHONE'):   # tests: a program in ssh's place
-        return [fake]
-    for w in ways:
-        if subprocess.run(['ssh', *OPTIONS, *w, 'true'], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0:
-            return ['ssh', *OPTIONS, *w]
-    raise Away('The phone does not answer. Is its cable in?')
+    told = []
+    def say(text):
+        told.append(text), tell(text), asking(text)
+    try:
+        return bridge.connect(say)
+    finally:
+        if told:
+            asking(None)
 
 
 def job(project, debug=False):
@@ -52,7 +35,7 @@ def push(ssh, project, debug=False):
             t.add(p, p.name)
         for p, _ in project.sources():
             t.add(p, p.name)
-        for p in [*project.folder.glob('*.h'), *(project.folder / 'build' / f'{n}.h' for n in project.forms)]:
+        for p in [*project.folder.glob('*.h'), *(project.folder / 'build' / f'{n}.h' for n in project.forms), *(project.folder / 'build').glob('cs_types.h')]:
             t.add(p, p.name)
         for p in sorted(P.RUNTIME.rglob('*')):
             if p.is_file() and 'inc' not in p.relative_to(P.RUNTIME).parts and p.suffix in ('.c', '.h'):

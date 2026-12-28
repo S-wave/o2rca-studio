@@ -320,8 +320,11 @@ static int box_button(int x, int y) { int th = paragraph(0, 0, W - 110, 14, 6, 0
 /* A bigger or smaller screen than the form was made for: what is held at both sides grows, else it moves along. */
 static void arrange(Form *f) {
     int side = W > H && f->lw > 0, gx = W - (side ? f->lw : f->dw), gy = H - (side ? f->lh : f->dh); f->w = W; f->h = H;   /* sideways has places of its own */
-    for (int i = 0; i < f->count; i++) { Control *c = f->controls[i]; int a = c->anchor; c->x = side ? c->lx : c->dx; c->y = side ? c->ly : c->dy; c->w = side ? c->lw : c->dw; c->h = side ? c->lh : c->dh;
-        if (a & A_RIGHT) { if (a & A_LEFT) c->w += gx; else c->x += gx; } if (a & A_BOTTOM) { if (a & A_TOP) c->h += gy; else c->y += gy; } }
+    for (int i = 0; i < f->count; i++) { Control *c = f->controls[i]; int a = c->anchor;
+        if (c->put[4]) { int x = c->x - c->put[0], y = c->y - c->put[1], w = c->w - c->put[2], h = c->h - c->put[3]; c->dx += x; c->lx += x; c->dy += y; c->ly += y; c->dw += w; c->lw += w; c->dh += h; c->lh += h; }   /* the code has moved it: there it stays */
+        c->x = side ? c->lx : c->dx; c->y = side ? c->ly : c->dy; c->w = side ? c->lw : c->dw; c->h = side ? c->lh : c->dh;
+        if (a & A_RIGHT) { if (a & A_LEFT) c->w += gx; else c->x += gx; } if (a & A_BOTTOM) { if (a & A_TOP) c->h += gy; else c->y += gy; }
+        c->put[0] = c->x; c->put[1] = c->y; c->put[2] = c->w; c->put[3] = c->h; c->put[4] = 1; }
 }
 static void letgo(void) { open_choice = NULL; if (held) held->held = 0; held = NULL; back_held = 0; moved = 0; }
 void show_form(Form *f) {
@@ -491,6 +494,7 @@ static double moving(double now) {   /* timers, lists still rolling, busy dots. 
 }
 #include "falls.h"
 static void asked(int s) { (void)s; leaving = 1; }
+double (*o2_also)(double now);   /* C#: what waits with await. When to come back */
 int o2_run(Form *first) {
     const char *e = getenv("O2APP_IN"); if (e) in_fd = atoi(e); e = getenv("O2APP_OUT"); if (e) out_fd = atoi(e); signal(SIGPIPE, SIG_IGN); struct sigaction end = {.sa_handler = asked}; sigaction(SIGTERM, &end, NULL); setvbuf(stdout, NULL, _IOLBF, 0); fcntl(in_fd, F_SETFD, FD_CLOEXEC); fcntl(out_fd, F_SETFD, FD_CLOEXEC);
     if ((e = getenv("O2APP_SOCK"))) {
@@ -498,6 +502,6 @@ int o2_run(Form *first) {
         if (connect(in_fd, (void *)&a, sizeof a)) { fprintf(stderr, "the O2RCA shell does not answer: %s\n", strerror(errno)); return 1; }
         const char *id = getenv("O2APP_ID"), *try = getenv("O2APP_TRY"), *name = getenv("O2APP_NAME"); say("hello %s %d %s\n", id ? id : "app", try && *try == '1', name ? name : id ? id : "app"); }
     designing = !first; if (first) { hold_for_debugger(); catch_falls(); watched(1); } world_begins(); if (first) show_form(first);
-    while (!leaving) { lent_back(); double now = seconds(), next = med_tick(now, moving(now)); if (leaving) break; if ((dirty || (turning && now >= turn_next)) && can_show()) { int fresh = dirty; dirty = 0; turn_next = now + .0155; show(fresh); } if (dirty && can_show()) next = now; if (turning && can_show()) next = fmin(next, turn_next); int ms = (int)ceil((next - seconds()) * 1000); struct pollfd p[2] = {{in_fd, POLLIN, 0}, {bell, POLLIN, 0}}; watched(0); int r = poll(p, 2, ms < 0 ? 0 : ms); watched(1); if (r > 0 && p[1].revents) world_said(); if (leaving) break; if (r > 0 && p[0].revents && !take()) { while (depth) close_form(); break; } if (r < 0 && errno != EINTR) break; }
+    while (!leaving) { lent_back(); double now = seconds(), next = med_tick(now, moving(now)); if (o2_also) next = fmin(next, o2_also(now)); if (leaving) break; if ((dirty || (turning && now >= turn_next)) && can_show()) { int fresh = dirty; dirty = 0; turn_next = now + .0155; show(fresh); } if (dirty && can_show()) next = now; if (turning && can_show()) next = fmin(next, turn_next); int ms = (int)ceil((next - seconds()) * 1000); struct pollfd p[2] = {{in_fd, POLLIN, 0}, {bell, POLLIN, 0}}; watched(0); int r = poll(p, 2, ms < 0 ? 0 : ms); watched(1); if (r > 0 && p[1].revents) world_said(); if (leaving) break; if (r > 0 && p[0].revents && !take()) { while (depth) close_form(); break; } if (r < 0 && errno != EINTR) break; }
     while (depth) close_form(); world_ends(); say("bye\n"); return 0;
 }

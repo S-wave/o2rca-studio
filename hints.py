@@ -3,7 +3,7 @@ Tab puts the chosen one in. Everything it knows comes from the tables "Every ...
 import re
 import gi
 gi.require_version('Gdk', '4.0'), gi.require_version('Gtk', '4.0'), gi.require_version('GtkSource', '5')
-import helptext as H, project as P
+import cs, helptext as H, project as P, sharp
 from gi.repository import Gdk, GLib, Gtk, GtkSource, Pango
 
 FORM = {'name': ('what the form is called', 'toast("%s", form->name);'), 'title': ('its heading; change it with `set_title()`', 'toast("%s", form->title);'), 'w': ('1080', 'int wide = form->w;'), 'h': ('how high the form is', 'int high = form->h;'),
@@ -147,6 +147,151 @@ class Known:
         return None
 
 
+class Sharp(Known):
+    """The same for C#. What a control has comes from cs.py, which translates it, so nothing is offered that does not work."""
+    TEXT = {'Length': ('how many letters', None), 'ToUpper': ('all in capitals', ''), 'ToLower': ('all in small letters', ''), 'Trim': ('without the blanks at both ends', ''), 'Contains': ('whether it is in there', 'text'), 'IndexOf': ('where it is, from 0; -1: nowhere', 'text'), 'StartsWith': ('whether it begins so', 'text'), 'EndsWith': ('whether it ends so', 'text'),
+            'Replace': ('one thing for another, everywhere', 'what, by'), 'Split': ('cut into an array', 'at'), 'Substring': ('a piece of it', 'from, letters'), 'PadLeft': ('filled up in front', 'letters, with'), 'PadRight': ('filled up behind', 'letters, with')}
+    LIST = {'Count': ('how many', None), 'Add': ('one more at the end', 'item'), 'Insert': ('one more in between', 'at, item'), 'Remove': ('takes this one out', 'item'), 'RemoveAt': ('takes the one at this place out', 'at'), 'Clear': ('takes all out', ''), 'Contains': ('whether it is in there', 'item'), 'IndexOf': ('where it is; -1: nowhere', 'item'), 'Sort': ('numbers and strings, in order', ''), 'Reverse': ('turns it round', ''), 'ToArray': ('an array of it', '')}
+    DICT = {'Count': ('how many', None), 'Add': ('one more', 'key, value'), 'ContainsKey': ('whether it is in there', 'key'), 'TryGetValue': ('gets it, if it is there', 'key, out var value'), 'Remove': ('takes it out', 'key'), 'Clear': ('takes all out', ''), 'Keys': ('all the keys', None), 'Values': ('all the values', None)}
+    LINQ = {'Where': ('only those that fit', 'x => x > 3'), 'Select': ('something out of each', 'x => x.Name'), 'OrderBy': ('in order, by this', 'x => x.Name'), 'OrderByDescending': ('the biggest first', 'x => x.Name'), 'ThenBy': ('and where that is equal, by this', 'x => x.Name'), 'GroupBy': ('those with the same together: g.Key, g.Count()', 'x => x.Name'),
+            'First': ('the first one that fits; throws when there is none', 'x => x > 3'), 'FirstOrDefault': ('the same, null or 0 when there is none', 'x => x > 3'), 'Last': ('the last one', ''), 'Any': ('whether one fits', 'x => x > 3'), 'All': ('whether all fit', 'x => x > 3'), 'Sum': ('all together', 'x => x.Price'), 'Average': ('in the middle', 'x => x.Price'), 'Min': ('the smallest', 'x => x.Price'), 'Max': ('the biggest', 'x => x.Price'), 'MinBy': ('the one with the smallest', 'x => x.Price'), 'MaxBy': ('the one with the biggest', 'x => x.Price'),
+            'Take': ('the first ones', 'how many'), 'Skip': ('all but the first ones', 'how many'), 'Distinct': ('each only once', ''), 'Concat': ('both, one after the other', 'list'), 'ToList': ('a List of it', ''), 'ToDictionary': ('found by a key', 'x => x.Name'), 'Zip': ('two lists side by side', 'list, (a, b) => a + b')}
+    MORE = {'AddRange': ('all of another list', 'list'), 'Find': ('the first one that fits, or null', 'x => x > 3'), 'FindIndex': ('where it is; -1: nowhere', 'x => x > 3'), 'RemoveAll': ('takes all out that fit', 'x => x > 3'), 'ForEach': ('does this with each', 'x => Console.WriteLine(x)')}
+    STACK = {'Push': ('one more on top', 'item'), 'Pop': ('takes the top one', ''), 'Peek': ('looks at the next one', ''), 'Count': ('how many', None), 'Clear': ('takes all out', '')}
+    QUEUE = {'Enqueue': ('one more at the end', 'item'), 'Dequeue': ('takes the first one', ''), 'Peek': ('looks at the next one', ''), 'Count': ('how many', None), 'Clear': ('takes all out', '')}
+    SET = {'Add': ('puts it in; false when it is there already', 'item'), 'Contains': ('whether it is in there', 'item'), 'Remove': ('takes it out', 'item'), 'Count': ('how many', None), 'Clear': ('takes all out', '')}
+    ERROR = {'Message': ('what went wrong', None), 'InnerException': ('what it came from', None)}
+    DATE = {'Year': ('', None), 'Month': ('', None), 'Day': ('', None), 'Hour': ('', None), 'Minute': ('', None), 'Second': ('', None), 'DayOfWeek': ('DayOfWeek.Monday ...', None), 'AddDays': ('later by so many', 'days'), 'AddHours': ('later by so many', 'hours'), 'AddMinutes': ('later by so many', 'minutes'), 'AddSeconds': ('later by so many', 'seconds')}
+    SPAN = {n: ('all of it, in these', None) for n in ('TotalSeconds', 'TotalMinutes', 'TotalHours', 'TotalDays')}
+    STATIC = {'Task': {'Delay': ('await it: goes on after so many ms, and the app stays alive', 'ms'), 'WhenAll': ('await it: when all of them are done', 'a, b'), 'Yield': ('await it: lets the screen have a turn', '')}, 'TimeSpan': {n: ('', 'how many') for n in ('FromSeconds', 'FromMinutes', 'FromHours', 'FromDays', 'FromMilliseconds')}, 'Math': {**{n: ('', 'a, b' if n in ('Pow', 'Atan2', 'Min', 'Max') else 'x') for n in cs.Unit.MATH}, 'PI': ('3.14159...', None)}, 'Console': {'WriteLine': ('goes to Output in Studio', 'text'), 'Write': ('the same, without a new line', 'text')}, 'DateTime': {'Now': ('the time right now', None), 'Today': ('today, 0:00', None)},
+              'Mood': {f.title(): ("one of Orcinus' moods", None) for f in P.FACES}, 'string': {'Join': ('puts a list together', 'between, list'), 'IsNullOrEmpty': ('nothing in it', 'text')}, 'int': {'Parse': ('makes a number of a text', 'text'), 'TryParse': ('the same, and says whether it worked', 'text, out int n')}, 'double': {'Parse': ('makes a number of a text', 'text'), 'TryParse': ('the same, and says whether it worked', 'text, out double d')}}
+    WORDS = {'if': 'only when it is so', 'else': 'otherwise', 'for': 'again and again, counting', 'foreach': 'once for each: foreach (var x in list)', 'while': 'as long as it is so', 'return': 'ends the method, with its answer', 'switch': 'one of many cases', 'break': 'out of the loop or switch', 'continue': 'the next round', 'new': 'makes one', 'null': 'nothing', 'true': 'yes', 'false': 'no', 'class': 'a thing of your own', 'enum': 'a few names for numbers', 'const': 'never changes',
+             'string': 'a text', 'int': 'a whole number', 'double': 'a number with a point', 'bool': 'true or false', 'char': 'one letter', 'var': 'the type of what comes after =', 'void': 'gives nothing back', 'List<>': 'many of one type', 'Dictionary<>': 'finds a value by its key', 'Mood': "how Orcinus feels", 'Math': 'Math.Sqrt, Math.Max ...', 'Console': 'Console.WriteLine goes to Output', 'DateTime': 'DateTime.Now', 'Random': 'new Random().Next(1, 7)',
+             'try': 'if something in here goes wrong, catch gets it', 'catch': 'catch (Exception e): e.Message says what', 'finally': 'in any case, at the end', 'throw': 'throw new Exception("...")', 'async': 'a method that can await', 'await': 'waits, and the app stays alive', 'Task': 'what an async method gives back', 'interface': 'what a class has to have', 'abstract': 'the classes made from it write it', 'virtual': 'classes made from it may write it anew', 'override': 'writes it anew', 'base': 'the class this one is made from',
+             'is': 'if (x is Song s)', 'as': 'null when it is something else', 'event': 'others can += their methods', 'delegate': 'a kind of method', 'Action': 'a => that gives nothing back', 'Func<>': 'a => ; the last type is what it gives back', 'static': 'belongs to the class, not to one of it', 'extern': 'static extern int f(int a); your own C', 'Exception': 'what is thrown and caught', 'Stack<>': 'last in, first out', 'Queue<>': 'first in, first out', 'HashSet<>': 'each only once', 'byte': '0 to 255', 'TimeSpan': 'how long', 'ref': 'the method may change it', 'params': 'as many as you like'}
+
+    def __init__(self, project):
+        super().__init__(project)
+        self.bases = {}
+        self.functions = {}   # by their names in C#
+        for n, (c, gives, takes, many) in cs.functions().items():
+            if c in Known.functions and takes[:1] not in (['Control'], ['Form'], ['Link']) and c not in ('close_form', 'format_text'):
+                h = Known.functions[c]
+                self.functions[sharp.pascal(c)] = Hint(sharp.pascal(c), h.says, sharp.in_sharp(h.example) or '', h.args.replace('...', 'text'))
+
+    def of_control(self, kind):
+        out = {}
+        for key, label, typ, _ in P.KINDS[kind][2]:
+            if (p := cs.property_of(kind, label)) and p[0]:
+                out[label] = Hint(label, H.MEANS_HERE.get((kind, key), H.MEANS[key])[0])
+            elif key == 'rows':
+                out['Items'] = Hint('Items', 'its rows: Items.Add("..."), Items[0], Items.Count, Items.Clear()')
+        if kind == 'orcinus':
+            out = {'Say': Hint('Say', 'he says it, letter by letter', '', 'text'), 'SetMood': Hint('SetMood', ', '.join(P.FACES), '', 'mood'), 'Mood': Hint('Mood', 'how he feels right now')} | out
+        for n, (c, gives, takes, many) in cs.functions().items():
+            if takes[:1] != ['Control'] or c in ('set_text', 'set_sub', 'set_picture', 'set_face', 'list_add', 'list_clear', 'list_text') or c not in Known.functions:
+                continue
+            first = c.split('_')[0]
+            fits = first == cs.PREFIX.get(kind, 0) or c == 'chart_clear' and kind == 'bars' or kind == 'activity' and c in ('set_buttons', 'set_mark', 'mark_of', 'set_album', 'set_words') or c == 'set_count' and kind == 'drawlist' or c == 'scroll_to' and kind in ('list', 'drawlist', 'lyrics', 'chat', 'log')
+            if fits:
+                m = sharp.pascal(c.removeprefix(first + '_') if first in cs.PREFIX.values() else c)
+                out[m] = Hint(m, Known.functions[c].says, '', ', '.join(Known.functions[c].args.replace('...', 'text').split(', ')[1:]))
+        for e in P.KINDS[kind][3]:
+            out[P.EVENTS[e]] = Hint(P.EVENTS[e], H.WHEN_HERE.get((kind, e), H.WHEN[e]) + ': += a method of yours')
+        for f, says in ({'TouchX': 'where the finger is', 'TouchY': 'where the finger is', 'TouchDown': 'a finger is on it', 'Row': 'the row to draw', 'Key': 'which key'}).items():
+            if kind in ('canvas', 'drawlist') and f != 'Key' or kind in ('keypad', 'media', 'activity') and f == 'Key':
+                out[f] = Hint(f, says)
+        return [*out.values(), Hint('X', 'from the left'), Hint('Y', 'from the top'), Hint('Width', 'how wide'), Hint('Height', 'how high'), Hint('Name', 'its name'), Hint('Tag', 'yours: put anything there')]
+
+    def classes(self, text):
+        """name -> the text between its braces, of every class in the project."""
+        out = {}
+        for t in [text, *(p.read_text() for n, p in (self.project.sharps() if self.project else {}).items())]:
+            for m in re.finditer(r'\b(?:class|interface|struct)\s+(\w+)([^{;]*)\{', t):
+                i, deep = m.end(), 1
+                while i < len(t) and deep:
+                    deep += (t[i] == '{') - (t[i] == '}')
+                    i += 1
+                out.setdefault(m[1], t[m.end():i - 1])
+                self.bases[m[1]] = re.findall(r'\w+', m[2].split(' where ')[0].split(':')[1])  if ':' in m[2] else []
+        return out
+
+    def all_of(self, t, cl):
+        """What a class has, and what it has from the ones it is made from."""
+        out, left = {}, [t.split('<')[0]]
+        while left and len(out) < 200:
+            n = left.pop(0)
+            if n in cl:
+                for h in self.members(cl.pop(n)):
+                    out.setdefault(h.name if hasattr(h, 'name') else h[0], h)
+                left += self.bases.get(n, [])
+            elif n.endswith('Exception'):
+                out |= {k: Hint(k, says, '', args) for k, (says, args) in self.ERROR.items()}
+        return list(out.values())
+
+    def members(self, body):
+        flat, deep = '', 0
+        for c in body:
+            deep -= c == '}'
+            flat += c if not deep else ''
+            deep += c == '{'
+        for m in re.finditer(r'(?:^|[;{}\s])(static )?([\w<>\[\], ]*?[\w>\]]) (\w+)\s*(?:\(([^()]*)\)|(?=[;=,{]))', flat):
+            if m[2].split()[-1] not in ('return', 'new', 'class', 'public'):
+                yield Hint(m[3], f'{m[2].split()[-1]}, yours', '', m[4])
+
+    def type_of(self, name, text):
+        m = list(re.finditer(rf'\b((?:List|Dictionary|Stack|Queue|HashSet)<[^;=()]*>|\w+(?:<\w+>)?)((?:\[\])?)\s+{name}\b(?=\s*(?:=|;|,|\)|in\b))', text))
+        if not m:
+            return ''
+        t = m[-1][1] + m[-1][2]
+        return n[1] if t == 'var' and (n := re.match(r'\s*=\s*new\s+([\w<>, ]+)', text[m[-1].end():])) else t
+
+    def at(self, before, after='', all=False):
+        line = before[before.rfind('\n') + 1:]
+        if m := re.search(r'\b[Ss]et(?:_?[Mm]ood)\("(\w*)$', line):
+            return len(m[1]), self.best(m[1], [Hint(f, "one of Orcinus' moods") for f in P.FACES], True)
+        if m := re.search(r'\bDrawIcon\("([\w-]*)$', line):
+            return len(m[1]), self.best(m[1], [Hint(i, 'an icon') for i in P.ICONS], True)
+        if self.inside(line) or before.rfind('/*') > before.rfind('*/'):
+            return 0, []
+        controls = self.controls()
+        if m := re.search(r'(?:\b(\w+)\.)?\b(\w+)(?:\[[^]]*\])?\.(\w*)$', line):
+            form, who, word = m[1], m[2], m[3]
+            fs = re.findall(r'^void (\w+?)_\w+\((?:Control|object|control) \*?(\w+)', before, re.M)
+            hs = lambda d: [Hint(n, says, '', args) for n, (says, args) in d.items()]
+            mine = self.project.forms if self.project else {}
+            if who in controls and (not form or form in mine) or who == 'orcinus':
+                of = self.of_control(controls.get(who, ('orcinus',))[0])
+            elif fs and fs[-1][1] == who and fs[-1][0] in controls:
+                of = self.of_control(controls[fs[-1][0]][0])
+            elif who in mine:
+                of = [Hint('Show', 'on top of this one; the back arrow returns', '', ''), Hint('Close', 'back to the form before', '', ''), Hint('Title', 'its heading')] + [Hint(c['name'], P.KINDS[c['kind']][0]) for c in mine[who].controls]
+            elif who == 'Items':
+                of = [Hint('Add', 'one more row at the end', '', 'text'), Hint('Clear', 'takes all rows out', '', ''), Hint('Count', 'how many rows')]
+            elif who in ('Text', 'SmallText', 'Title', 'Says'):
+                of = hs(self.TEXT)
+            elif who in self.STATIC:
+                of = hs(self.STATIC[who])
+            else:
+                t, cl = self.type_of(who, before), self.classes(before + after)
+                row = re.search(rf'\b{who}\[[^]]*\]\.\w*$', line)
+                if row:
+                    t = m2[1] if (m2 := re.match(r'List<(.*)>$', t)) else t.removesuffix('[]')
+                of = hs(self.TEXT) if t == 'string' else hs(self.LIST | self.MORE | self.LINQ) if t.startswith('List<') else hs(self.DICT) if t.startswith('Dictionary<') else hs({'Length': ('how many', None)} | self.LINQ) if t.endswith('[]') else self.all_of(t, cl) if t.split('<')[0] in cl else hs(self.STACK) if t.startswith('Stack<') else hs(self.QUEUE) if t.startswith('Queue<') else hs(self.SET) if t.startswith('HashSet<') else hs(self.ERROR) if t.endswith('Exception') else hs(self.DATE) if t == 'DateTime' else hs(self.SPAN) if t == 'TimeSpan' else hs({'Next': ('a whole number, the second one is never reached', 'from, to'), 'NextDouble': ('0 to 1', '')}) if t == 'Random' else []
+            return len(word), self.best(word, [*of, *([Hint('ToString', 'a text of it', '', '')] if of else [])], True)
+        word = re.search(r'\w*$', line)[0]
+        if word[:1].isdigit() or len(word) < 2 and not all:
+            return 0, []
+        text = before[:len(before) - len(word)] + ' ' + after
+        every = {n: Hint(n, f'{P.KINDS[k][0]} on {f}') for n, (k, f) in controls.items()}
+        every |= {f: Hint(f, 'a form', f'{f}.Show();') for f in (self.project.forms if self.project else [])}
+        every |= {n: h for n, h in self.own(text).items() if n not in every} | self.functions | {'Close': Hint('Close', 'back to the form before', 'Close();', '')} | {n: Hint(n, 'a class, yours') for n in self.classes(text)} | {n: Hint(n, says) for n, says in self.WORDS.items()}
+        if len(word) > 2:
+            for w in re.findall(r'\b[A-Za-z_]\w{3,}', re.sub(r'"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*', ' ', text, flags=re.S)):
+                every.setdefault(w, Hint(w))
+        return len(word), self.best(word, list(every.values()), all)
+
+
 class Offers:
     """The list under the cursor of one code view, and the arguments above it while they are written."""
     ROWS = 8
@@ -208,7 +353,7 @@ class Offers:
         return H.marks(s, '<span font_family="monospace" foreground="#fff">%s</span>', '<b>%s</b>')
 
     def code(self, line):
-        b = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language('c'), style_scheme=self.studio.scheme(), highlight_matching_brackets=False)
+        b = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language('c-sharp' if isinstance(self.known, Sharp) else 'c'), style_scheme=self.studio.scheme(), highlight_matching_brackets=False)
         b.set_text(line)
         b.ensure_highlight(*b.get_bounds())
         return self.label(b.get_markup(*b.get_bounds()), 'code', wrap=True, max_width_chars=64, wrap_mode=Pango.WrapMode.WORD_CHAR)

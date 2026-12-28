@@ -31,7 +31,7 @@ def grid(w, name, value):
     spin(.1); e = w.edits[name]; e = getattr(e, 'entry', e); e.set_text(value); e.emit('activate'); spin(.1)
 
 app = S.App(); app.register(None); app.activate(); spin(.6); w = app.window; shot(w, '0-welcome.png')
-w.new_app(); spin(.2); dlg, e, go = w.asking; e.set_text('a/b'); go(); ok('a bad name is refused', w.project is None); e.set_text('counter'); go(); spin(.8)
+w.new_app(); spin(.2); dlg, e, go = w.asking; e.set_text('a/b'); go(); ok('a bad name is refused', w.project is None); e.set_text('counter'); w.picked = 1; go(); spin(.8)
 ok('a new app opens in the designer', w.project and w.current() == ('design', 'form1')); c = w.canvases['form1']; ok('the phone is drawn', spin(2, lambda: c.viewer.texture is not None))
 ok('no tool is lit', w.tools.get_selected_row() is None); ok('fits', .2 < c.s < .6)
 w.tool_clicked('button', 1); mouse(c, (60, 383), (400, 520)); b = c.form.control('button1'); ok(f"drawn where the mouse went {b and b['at']}", b and abs(b['at'][0] - 60) < 5 and abs(b['at'][2] - 340) < 8); ok('the tool is put down', w.tool is None and c.sel == ['button1'])

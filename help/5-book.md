@@ -410,6 +410,131 @@ If you keep what it saved and put the same app on the phone again, it finds ever
 
 There is room for 24 apps of your own.
 
+# C#: write the same in C#
+keys: c# csharp sharp .cs language string class list mood try catch async await linq interface
+
+Every form is written in C or in C#, whichever you like, and one app can have both: `form1.cs` beside `form2.c`. You choose when you make an app. For a form that is still empty, right-click its code in the list of files.
+
+Studio turns `form1.cs` into plain C at every start. The result is beside it, `form1.c`, to look at. Changes belong into the `.cs`: the other one is written anew each time. After that everything is as with C: as quick, on the phone too, with the debugger and with crash reports that point at the line in your `.cs`. Nothing of .NET is needed.
+
+```cs
+void orcinus1_click(Control sender)
+{
+	orcinus1.SetMood("smug");
+	orcinus1.Say("I am " + orcinus1.Mood.ToString());
+
+	Mood before = orcinus1.Mood;
+	orcinus1.Mood = Mood.Happy;
+}
+```
+
+Controls have the names from the property grid: `label1.Text`, `slider1.Maximum`, `switch1.Checked`. A control moves with `orcinus1.X += 20`, and stays there. Rows are `Items`:
+
+```cs
+void button1_click(Control sender)
+{
+	list1.Items.Add($"{textbox1.Text}, {list1.Items.Count + 1}");
+	label1.Text = list1.Items[0].ToUpper();
+	form2.Show();
+}
+```
+
+Every function of Studio is there, with a capital letter and without the `_`: `toast()` is `Toast()`, `draw_box()` is `DrawBox()`, `fetch()` is `Fetch()`. What comes back later goes to a method of yours, or to a `=>`:
+
+```cs
+void button1_click(Control sender)
+{
+	Fetch("https://example.com", (ok, text) =>
+	{
+		if (ok) label1.Text = text.Length + " letters";
+	});
+}
+```
+
+Classes, lists and dictionaries:
+
+```cs
+class Song
+{
+	public string Title;
+	public int Seconds { get; set; }
+	public Song(string title, int seconds = 180) { Title = title; Seconds = seconds; }
+	public override string ToString() => $"{Title} {Seconds / 60}:{Seconds % 60:00}";
+}
+
+List<Song> songs = new List<Song>();
+
+void form1_load(Form form)
+{
+	songs.Add(new Song("Fin", 125));
+	foreach (var s in songs) list1.Items.Add(s.ToString());
+}
+```
+
+A class in a file of its own, `songs.cs`, is there for all forms.
+
+## Waiting without standing still
+
+`await` waits for something, and the app stays alive meanwhile. What takes a function for the answer can be awaited instead:
+
+```cs
+async void button1_click(Control sender)
+{
+	label1.Text = "looking...";
+	try
+	{
+		string found = await RunCommand("nmcli -t -f SSID dev wifi list");
+		foreach (var name in found.Split("\n").Where(n => n != "").Distinct().OrderBy(n => n))
+			list1.Items.Add(name);
+		await Task.Delay(500);
+		label1.Text = list1.Items.Count + " networks";
+	}
+	catch (Exception e) { label1.Text = e.Message; }
+}
+```
+
+When it does not work, `await` throws, and `catch` gets it. `await Ask("yes,no", "Sure?") == 1` is the first button.
+
+## When something goes wrong
+
+`try`, `catch`, `finally` and `throw` are as in any C#. `null`, a row that is not there, a wrong number and a division by zero can be caught too. What nobody catches stops the app, with the line and the reason in Output.
+
+## Your own C
+
+What is in a `.c` of the same app can be called by its name, with numbers, texts and arrays. So the lowest things stay possible: pointers, system headers, drivers.
+
+```h
+int add_up(const int *v, int n)
+{
+	int s = 0;
+	for (int i = 0; i < n; i++) s += v[i];
+	return s;
+}
+```
+
+In C# that is `int all = add_up(new int[] { 1, 2, 3 }, 3);`. What Linux itself has needs one line that says how it looks:
+
+```cs
+static extern int getpid();
+
+void button1_click(Control sender)
+{
+	label1.Text = "I am number " + getpid();
+}
+```
+
+## What there is
+
+- Types: `int long double bool char byte string object`, `int?`, arrays, also `int[,]`, `List`, `Dictionary`, `Stack`, `Queue`, `HashSet`, `DateTime`, `TimeSpan`, `enum`, `delegate`, `Func`, `Action`.
+- Classes that extend others, `abstract`, `virtual`, `override`, interfaces, properties with a `get` and `set` of their own, `event`, `static`, and generics of your own, `class Node<T>`.
+- `=>` with everything around it, methods inside methods, several methods with one name, `out`, `ref`, `params`, `name: value`, `(this string s)`.
+- `?.`, `??`, `is`, `as`, `switch` with `=>`, `foreach`, `$"..."`.
+- LINQ on every list: `Where`, `Select`, `OrderBy`, `ThenBy`, `GroupBy`, `Sum`, `First`, `Any` and the others.
+- `button1.Click += ...` for one more method on an event.
+- Not there: tuples `(a, b)`, `yield`, `lock`, `goto`, `using (...)`, `from x in ...`, `Task.Run`, your own operators. A `struct` is a class here. LINQ works at once, not only when you look at it. Studio says so where it stands.
+
+> Memory cleans itself up between two events.
+
 # Every function: forms and controls
 keys: reference
 

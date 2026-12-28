@@ -12,7 +12,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango
 import os
 import project as P
 
-FELL = {'SIGSEGV': 'used a pointer that points nowhere', 'SIGBUS': 'used a pointer that points nowhere', 'SIGFPE': 'divided by zero', 'SIGABRT': 'broke its own memory', 'SIGTRAP': 'went past the end of an array', 'SIGILL': 'went past the end of an array'}
+FELL = {'SIGSEGV': 'used a pointer that points nowhere', 'SIGBUS': 'threw something that nobody caught', 'SIGFPE': 'divided by zero', 'SIGABRT': 'broke its own memory', 'SIGTRAP': 'went past the end of an array', 'SIGILL': 'went past the end of an array'}
 
 
 def words(s, i=0):
@@ -66,13 +66,13 @@ class Debugger:
         self.tell, self.sources, self.n, self.waiting = tell, sources, 0, {}
         self.stopped = self.over = self.free = False   # free: the app was let go and has begun
         self.fell, self.why = False, None
-        self.left, self.breaks = b'', {}   # (file, line) -> gdb's number for it
+        self.left, self.breaks, self.boxes = b'', {}, set()   # (file, line) -> gdb's number for it
         self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
         os.set_blocking(self.p.stdout.fileno(), False)
         GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, self.p.stdout.fileno(), GLib.IOCondition.IN | GLib.IOCondition.HUP, self.listen)
         for c in ('-gdb-set mi-async on', '-gdb-set pagination off', '-gdb-set confirm off', '-gdb-set debuginfod enabled off', '-gdb-set sysroot /', '-gdb-set print object off', '-gdb-set print elements 300'):
             self.ask(c)
-        for c in ('handle all nostop noprint pass', 'handle SIGSEGV SIGBUS SIGFPE SIGILL SIGABRT SIGTRAP stop print', 'skip -gfi *runtime/*'):
+        for c in ('handle all nostop noprint pass', 'handle SIGSEGV SIGBUS SIGFPE SIGILL SIGABRT SIGTRAP stop print', 'skip -gfi *runtime/*', 'skip -gfi *cs.gen.c'):
             self.ask('-interpreter-exec console ' + quoted(c))
         self.ask(attach, self.attached)
         for file, line in breaks:
@@ -192,11 +192,27 @@ class Debugger:
             self.ask(f'-break-delete {n}')
 
     def variables(self, frame, done):
-        """[(name, type, value or None)] of one place in the stack."""
-        self.ask(f'-stack-select-frame {frame}', lambda ok, r: self.ask('-stack-list-variables --simple-values', lambda ok, r: done([(v['name'], v.get('type', ''), v.get('value')) for v in r.get('variables', [])])))
+        def got(ok, r):
+            out = [(v['name'], v.get('type', ''), v.get('value')) for v in r.get('variables', []) if not v['name'].startswith('cs_')]
+            self.boxes = {v[0].removesuffix('__box') for v in out if v[0].endswith('__box')}
+            boxes = [i for i, v in enumerate(out) if v[0].endswith('__box')]   # C#: a => uses it too, so it lives in a box
+
+            def look(left):
+                if not left:
+                    return done(out)
+                i = left[0]
+                n, t, _ = out[i]
+
+                def told(ok, r):
+                    out[i] = n.removesuffix('__box'), t.removesuffix('*').strip(), r.get('value') if ok else '?'
+                    look(left[1:])
+                self.ask(f'-data-evaluate-expression *{n}', told)
+            look(boxes)
+        self.ask(f'-stack-select-frame {frame}', lambda ok, r: self.ask('-stack-list-variables --simple-values', got))
 
     def look(self, expression, done):
         """done(name to open it with, type, value, how many are inside), or done(None, '', why, 0)"""
+        expression = re.sub(r'(?<![\w.>])[A-Za-z_]\w*', lambda m: f'(*{m[0]}__box)' if m[0] in self.boxes else m[0], expression)
         self.ask('-var-create - * ' + quoted(expression), lambda ok, r: done(r['name'], r.get('type', ''), r.get('value', ''), int(r.get('numchild', 0))) if ok else done(None, '', 'not known here', 0))
 
     def inside(self, name, done):

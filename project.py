@@ -318,26 +318,67 @@ class Project:
         return p
 
     @classmethod
-    def new(cls, folder, name):
+    def new(cls, folder, name, sharp=False):
         folder = Path(folder)
         folder.mkdir(parents=True)
         (folder / 'app.o2app').write_text(f'app {name}\nstart form1\nform form1\n')
         f = Form('form1')
         f.title = name
         (folder / 'form1.form').write_text(f.text())
-        (folder / 'form1.c').write_text(cls.blank('form1'))
+        (folder / ('form1.cs' if sharp else 'form1.c')).write_text(cls.blank('form1', sharp))
         return cls(folder)
 
     @staticmethod
-    def blank(form):
-        return f'#include "{form}.h"\n'
+    def blank(form, sharp=False):
+        return f'// {form}: what it does. Double-click a control in the designer to write what happens.\n' if sharp else f'#include "{form}.h"\n'
 
     def code_path(self, form):
-        return self.folder / (form if '.' in form else f'{form}.c')
+        if '.' in form:
+            return self.folder / form
+        p = self.folder / f'{form}.cs'   # each form in its own language
+        return p if p.exists() else self.folder / f'{form}.c'
+
+    def made(self, name):
+        """Whether a .c is what became of a .cs: written anew at every build."""
+        p = self.folder / name
+        return name.endswith('.c') and p.exists() and p.read_text(errors='replace').startswith('/* Written by O²RCA Studio from ')
+
+    def c_texts(self):
+        """The C one writes oneself: what is in there can be called from C# too."""
+        return [p.read_text() for p in sorted(self.folder.glob('*.c')) if not self.made(p.name)]
+
+    def sharps(self):
+        return {p.stem: p for p in sorted(self.folder.glob('*.cs'))}
+
+    def world(self, instead=None):
+        import cs
+        return cs.World(self, {n: (instead or {}).get(n) or p.read_text() for n, p in self.sharps().items()})
+
+    def clash(self):
+        return [(f'{n}.cs', 0, 0, 'error', f'there is a {n}.c of your own beside it, and {n}.cs would be turned into that. Rename one of them')
+                for n in self.sharps() if (self.folder / f'{n}.c').exists() and not self.made(f'{n}.c')]
+
+    def translate(self):
+        """form1.cs becomes form1.c, beside it. What is wrong with the C#, as build() says it."""
+        mine = self.sharps()
+        for p in self.folder.glob('*.c'):
+            if self.made(p.name) and p.stem not in mine:   # its .cs is gone
+                p.unlink()
+        if not mine:
+            return []
+        w = self.world()
+        c = {n: u.c() for n, u in w.units.items()}
+        if w.problems:
+            return [(f'{f}.cs', *rest) for f, *rest in sorted(w.problems)]
+        out = self.headers()
+        for p, t in [*((self.folder / f'{n}.c', t) for n, t in c.items()), (out / 'cs_types.h', w.header()), (out / 'cs.gen.c', w.main())]:
+            if not p.exists() or p.read_text() != t:
+                p.write_text(t)
+        return []
 
     def others(self):
         """What Studio can edit besides the forms: more C, and what goes along in the files folder."""
-        more = [p.name for p in sorted([*self.folder.glob('*.c'), *self.folder.glob('*.h')]) if p.stem not in self.forms]
+        more = [p.name for p in sorted([*self.folder.glob('*.c'), *self.folder.glob('*.cs'), *self.folder.glob('*.h')]) if p.stem not in self.forms or self.made(p.name)]
         return more + ['files/' + str(p.relative_to(self.folder / 'files')) for p in sorted((self.folder / 'files').rglob('*')) if p.is_file() and '__pycache__' not in p.parts]
 
     def add_python(self):
@@ -348,12 +389,12 @@ class Project:
         p.write_text(PYTHON.replace('helper.py', p.name))
         return 'files/' + p.name
 
-    def add_form(self):
+    def add_form(self, sharp=False):
         n = 1
         while f'form{n}' in self.forms or self.code_path(f'form{n}').exists():
             n += 1
         f = self.forms[f'form{n}'] = Form(f'form{n}')
-        self.code_path(f.name).write_text(self.blank(f.name))
+        (self.folder / f'{f.name}{".cs" if sharp else ".c"}').write_text(self.blank(f.name, sharp))
         self.save()
         return f
 
@@ -375,7 +416,7 @@ class Project:
 
     def code_sum(self):
         """Which code this is: a crash report says which one it came from."""
-        return hashlib.md5(b''.join((self.folder / f'{f}.c').read_bytes() for f in self.forms if (self.folder / f'{f}.c').exists())).hexdigest()[:12]
+        return hashlib.md5(b''.join(self.code_path(f).read_bytes() for f in self.forms if self.code_path(f).exists())).hexdigest()[:12]
 
     def glue(self):
         n, out = list(self.forms), ['/* Written by O²RCA Studio. Changes here are lost. */']
@@ -427,7 +468,9 @@ class Project:
     def sources(self):
         """Everything to compile, each with its own flags."""
         extra = [p for p in sorted(self.folder.glob('*.c')) if p.stem not in self.forms]
-        return [(p, ['-DO2_IN_' + p.stem] if p.stem in self.forms else []) for p in [self.code_path(n) for n in self.forms] + extra] + [(self.folder / 'build/app.gen.c', [])]
+        sharp = self.sharps()
+        plain = ['-fwrapv', '-Wno-unused-value', '-Wno-unused-but-set-variable', '-Wno-parentheses', '-Wno-format-security']   # what the translator knows better
+        return [(p, (['-DO2_IN_' + p.stem] if p.stem in self.forms else []) + (plain if p.stem in sharp else [])) for p in [self.folder / f'{n}.c' for n in self.forms] + extra] + [(self.folder / 'build/app.gen.c', []), *([(self.folder / 'build/cs.gen.c', ['-w'])] if sharp else [])]
 
     def headers(self):
         out = self.folder / 'build'
@@ -440,6 +483,12 @@ class Project:
 
     def check(self, form, code):
         """What the compiler thinks of code that is still being typed."""
+        if form in self.sharps() or form.endswith('.cs'):
+            n = form.removesuffix('.cs')
+            w = self.world({n: code})
+            for u in w.units.values():
+                u.c()
+            return [(f'{f}.cs', *rest) for f, *rest in sorted(w.problems) if f == n]
         r = subprocess.run(['gcc', '-fsyntax-only', '-Wall', '-Wno-format-zero-length', '-fdiagnostics-color=never', '-DO2_IN_' + form, '-I', str(self.headers()), '-I', str(RUNTIME), '-I', str(self.folder), '-x', 'c', '-'],
                            input=f'#line 1 "{form}.c"\n{code}', capture_output=True, text=True, cwd=self.folder)
         return said_problems(r.stderr)
@@ -447,7 +496,7 @@ class Project:
     def build(self, safe=True, debug=False):
         """(program or None, [(file, line, column, 'error'|'warning', text)], everything the compiler said)."""
         self.save()
-        problems = [(f'{f}.c', 0, 0, 'error', f"{who}'s {EVENTS[e]} event calls {h}, which is not in {f}.c") for f, who, e, h in self.missing()]
+        problems = self.clash() or [(self.code_path(f).name, 0, 0, 'error', f"{who}'s {EVENTS[e]} event calls {h}, which is not in {self.code_path(f).name}") for f, who, e, h in self.missing()] or self.translate()
         if problems:
             return None, problems, ''
         out = self.headers()
@@ -493,12 +542,14 @@ def runtime():
     return o
 
 
-def handler_stub(name, whose_form):
+def handler_stub(name, whose_form, sharp=False):
+    if sharp:
+        return f'\nvoid {name}({"Form form" if whose_form else "Control sender"})\n{{\n\t\n}}\n'
     return f'\nvoid {name}({"Form *form" if whose_form else "Control *sender"})\n{{\n\t\n}}\n'
 
 
 def fell_words(signal):
-    return {4: 'went past the end of an array', 5: 'went past the end of an array', 6: 'broke its own memory', 7: 'used a pointer that points nowhere', 8: 'divided by zero', 11: 'used a pointer that points nowhere', 99: 'called itself without end'}.get(signal, 'stopped')
+    return {4: 'went past the end of an array', 5: 'went past the end of an array', 6: 'broke its own memory', 7: 'threw something that nobody caught', 8: 'divided by zero', 11: 'used a pointer that points nowhere', 99: 'called itself without end'}.get(signal, 'stopped')
 
 
 def crash_line(said, folder):
@@ -509,7 +560,7 @@ def crash_line(said, folder):
     if not m:
         return None
     what = fell_words(int(m[1]))
-    said = subprocess.run(['addr2line', '-e', str(Path(folder) / 'build/app'), *m[2].split()], capture_output=True, text=True).stdout if m[2] else ''
+    said = subprocess.run(['addr2line', '-i', '-e', str(Path(folder) / 'build/app'), *m[2].split()], capture_output=True, text=True).stdout if m[2] else ''
     for f, n in re.findall(r'^(.+):(\d+)', said, re.M):
         if (Path(folder) / Path(f).name).exists():
             return Path(f).name, int(n), what

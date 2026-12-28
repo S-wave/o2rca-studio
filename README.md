@@ -7,6 +7,7 @@ Draw a form, double-click a button, write what it does in C, press F5.
 
 The app runs in a window on the computer, or on the phone, where it gets a tile next to the system's own.
 
+- **C or C#**, form by form: `form1.cs` beside `form2.c` in one app. Studio turns the C# into plain C you can read; nothing of .NET is needed. Classes, interfaces, generics, LINQ, `try`/`catch` and `async`/`await` are there, and C# can call your own C.
 - **43 parts**, the ones O²RCA's own pages are made of: tiles, lists, tabs, charts, a chat, music controls, an empty canvas, and Orcinus, who says what you tell him.
 - **More than buttons:** internet, sound, GPS, pinch, notifications, going on in the background. Python can run beside the C.
 - **Portrait and landscape:** design one and Studio arranges the other.
@@ -43,8 +44,11 @@ You don't need the phone to make and try an app. `examples/` has a music player,
 
 ## With the phone
 
-For running on the phone and for *Put on phone* you need a phone with O²RCA on it, connected by USB and reachable by ssh with a key.
-Studio tries `your-computer-name@172.16.42.1`, with the name you use on the computer. For anything else, write one way a line, as ssh would be told, into `~/.config/o2rca-studio-phone`.
+1. On the phone: *Settings > Developer > Let computers debug*.
+2. Connect it to the computer with a USB cable and unlock it.
+3. In Studio, choose *on the phone* next to Start and press Start. The first time the phone asks whether to let this computer in, with a number. Studio shows the same number: tap *Allow*.
+
+After that it goes by itself. A phone that was reset asks once more. The phone keeps a list of the computers it lets in, and you can take one off there.
 *Phone screen* also needs GStreamer.
 
 **An app runs as root on the phone.** It may do whatever the system may do, so put only apps there that you trust.

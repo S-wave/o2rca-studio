@@ -1,0 +1,21 @@
+"""C# in Studio's own window: a new app in it, a form in the other language, hints, marks, a breakpoint, the C to look at. On the hidden desktop."""
+from pathlib import Path
+src = (Path(__file__).resolve().parent / 'mouse-test.py').read_text().split("click(*spot(rows['button']))")[0].replace("'tmp-mouse'", "'tmp-cs-window'")
+exec(compile(src, 'mouse-test.py', 'exec'))
+def picture(win, name):
+    q = Gtk.WidgetPaintable.new(win); sn = Gtk.Snapshot(); q.snapshot(sn, win.get_width(), win.get_height()); win.get_renderer().render_texture(sn.to_node(), None).save_to_png(str(T / name))
+w.new_app(); spin(.3); ask, e, go_ = w.asking; picture(ask, 'new.png'); e.set_text('Sharp'); go_(); spin(.6); ok('a new app is in C#', w.project.name == 'Sharp' and w.sharp('form1') and w.project.code_path('form1').read_text().startswith('// form1'))
+f = w.project.forms['form1']; f.add('orcinus', 55, 40); f.add('list', 55, 500); w.project.save(); w.wire(f, f.control('orcinus1'), 'click'); spin(.5); v = w.view('form1'); o = v.offers; t = lambda: w.text('form1')
+ok('its event, in C#: ' + repr(t()[-60:]), 'void orcinus1_click(Control sender)\n{\n\t\n}' in t() and w.pages['code', 'form1'].label.get_text().startswith('form1.cs'))
+typ('orcinus1.'); spin(.2); ok('hints after the dot: ' + str([h.name for h in o.hints][:3]), [h.name for h in o.hints][:3] == ['Say', 'SetMood', 'Mood']); picture(o.pop, 'hints.png'); typ('SetM'); spin(.15); key(Gdk.KEY_Tab); spin(.15); typ('"sm'); spin(.15); ok('moods: ' + str([h.name for h in o.hints]), [h.name for h in o.hints][:1] == ['smug'])
+key(Gdk.KEY_Escape); w.b = w.buffer('form1'); b = w.buffer('form1'); b.set_text('void orcinus1_click(Control sender)\n{\n\torcinus1.SetMood("smug");\n\torcinus1.Say("I am " + orcinus1.Mood.ToString());\n\tint n = "a";\n}\n'); spin(1.6)
+i = b.get_iter_at_line(4)[1]; i.forward_chars(10); ok('a mistake is marked where it is', any(t_.get_property('name') == 'error' for t_ in i.get_tags())); picture(w, 'code.png')
+clip = []; w.get_clipboard = lambda: type('C', (), {'set': lambda s, t: clip.append(t)})(); w.show_problems([('form1.cs', 5, 10, 'error', 'here belongs an int, not a string'), ('form1.cs', 6, 1, 'warning', 'two')]); spin(.3); picture(w, 'errors.png'); r0 = w.errors.get_row_at_index(0); r0.get_child().get_last_child().emit('clicked'); ok('an error is copied: ' + str(clip), clip == ['form1.cs, line 5: error: here belongs an int, not a string'])
+w.copy_errors([r0, w.errors.get_row_at_index(1)]); ok('or all of them', clip[-1].count('\n') == 1); menu = []; w.popup = lambda c, x, y, what: menu.extend(what); w.error_menu(20, 5); ok('its menu', [m[0] for m in menu] == ['Copy', 'Copy all']); menu[1][1](); ok('the menu copies', len(clip) == 3 and clip[2] == clip[1]); del w.popup; w.show_problems([])
+b.set_text(t().replace('\tint n = "a";\n', '')); w.save(); w.toggle_break('form1', 3); ok('a breakpoint: ' + str(w.breaks()), w.breaks() == [('form1.cs', 3)]); w.toggle_break('form1', 3)
+prog, errs, said = w.project.build(); w.show_problems(errs); spin(.2); ok(f'{errs}', prog and 'form1.c' in w.project.others()); w.show_tab('code', 'form1.c'); spin(.3); c1 = w.view('form1.c'); ok('the C to look at', not c1.get_editable() and 'set_face(orcinus1, "smug")' in w.text('form1.c')); picture(w, 'made.png')
+w.goto('form1.cs', 4); ok('an error leads to the .cs', w.current() == ('code', 'form1')); b.set_text(t().replace('smug', 'happy')); w.write_code(); w.show_problems(w.project.build()[1]); spin(.2); ok('and it is new after a build', '"happy"' in w.text('form1.c'))
+w.add_form(); w.other_language('form2'); spin(.2); ok('a form in C beside it', w.project.code_path('form2').name == 'form2.c' and not w.sharp('form2')); w.other_language('form1'); ok('one with code stays', w.sharp('form1'))
+w.show_tab('code', 'form1'); r = w.insert_demo('void list1_changed(Control *sender)\n{\n\ttoast("%s", list_text(sender, sender->selected));\n}'); ok('a C example goes in as C#: ' + r, r == 'Inserted' and 'Toast(sender.Items[sender.Selected]);' in t()); prog, errs, said = (w.write_code(), w.project.build())[1]; ok(f'and builds {errs}', prog and not errs)
+w.show_tab('code', 'form2'); r = w.insert_demo('void f(Control sender)\n{\n\tlabel1.Text = "x";\n}'); ok('C# does not go into C: ' + r, r == 'Only for C#')
+print(n, 'checks,', bad, 'failed'); sys.stdout.flush(); os._exit(bad > 0)

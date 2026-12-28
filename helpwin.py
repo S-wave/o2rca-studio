@@ -2,6 +2,7 @@
 from gi.repository import Gio, Gdk, GLib, Gtk, GtkSource, Pango
 import helptext as H
 import project as P
+import sharp
 
 
 class HelpWindow(Gtk.Window):
@@ -128,14 +129,30 @@ class HelpWindow(Gtk.Window):
         return g
 
     def code(self, text, lang):
-        b = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language({'c': 'c', 'h': 'c', 'python': 'python3', 'json': 'json'}.get(lang, 'ini')), highlight_matching_brackets=False)
+        """An example. One in C is shown in the language of the form that is open, and one click shows the other."""
+        s, box = self.studio, Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        other = sharp.in_sharp(text) if lang == 'c' else None
+        now = s.current()[1] if s.project else None
+        def put(which):
+            if c := box.get_first_child():
+                box.remove(c)
+            box.append(self.one(other if which else text, 'cs' if which else lang, other and (lambda: put(not which))))
+        put(bool(other) and not (s.project and not s.sharp(now if now in s.project.forms else s.project.start)))
+        return box
+
+    def one(self, text, lang, turn=None):
+        b = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language({'c': 'c', 'h': 'c', 'cs': 'c-sharp', 'python': 'python3', 'json': 'json'}.get(lang, 'ini')), highlight_matching_brackets=False)
         b.set_style_scheme(self.studio.scheme()), b.set_text(text)
         v = GtkSource.View(buffer=b, editable=False, cursor_visible=False, monospace=True, tab_width=4, left_margin=12, right_margin=12, top_margin=10, bottom_margin=10, wrap_mode=Gtk.WrapMode.WORD_CHAR, css_classes=['code'])
         box, row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['demo']), Gtk.Box(spacing=8, halign=Gtk.Align.END)
         copy = Gtk.Button(label='Copy', focus_on_click=False)
         copy.connect('clicked', lambda w: (self.get_clipboard().set(text), w.set_label('Copied'), GLib.timeout_add(1200, lambda: w.set_label('Copy') and False)))
         row.append(copy)
-        if lang == 'c':
+        if turn:
+            t = Gtk.Button(label='Show it in C' if lang == 'cs' else 'Show it in C#', focus_on_click=False)
+            t.connect('clicked', lambda w: turn())
+            row.append(t)
+        if lang in ('c', 'cs'):
             put = Gtk.Button(label='Insert', focus_on_click=False, tooltip_text='Puts it into the code of the form that is open in Studio')
             put.connect('clicked', lambda w: (w.set_label(self.studio.insert_demo(text)), GLib.timeout_add(2500, lambda: w.set_label('Insert') and False)))
             row.append(put)
