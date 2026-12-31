@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The colours of the code: GtkSourceView's own dark ones, with what is found in O²RCA's grey -->
+<style-scheme id="o2rca" name="O2RCA" parent-scheme="classic-dark" version="1.0">
+  <style name="search-match" foreground="#ffffff" background="#4a4a4a"/>
+</style-scheme>

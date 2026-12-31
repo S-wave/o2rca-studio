@@ -32,7 +32,7 @@ def grid(w, name, value):
 
 
 app = S.App(); app.register(None); app.activate(); spin(.6); w = app.window
-w.new_app(); spin(.2); dlg, e, go = w.asking; e.set_text('radio'); go(); spin(.8); c = w.canvases['form1']; spin(2, lambda: c.viewer.texture is not None)
+w.picked = 1; w.new_app(); w.picked = 1; spin(.2); dlg, e, go = w.asking; e.set_text('radio'); go(); spin(.8); c = w.canvases['form1']; spin(2, lambda: c.viewer.texture is not None)
 w.tool_clicked('activity', 2); spin(.2); a = c.form.control('activity1'); ok('it is under the form, not on it', a and c.tray.get_visible() and a['kind'] in S.P.UNSEEN and a.get('hint', 'play') == 'play')
 grid(w, 'Buttons', 'previous play next seek like'); ok('its buttons are a field', a['hint'] == 'previous play next seek like'); grid(w, 'Seconds', '200'); grid(w, 'Title', 'A song'); shot(w, '1-design.png')
 a['events']['click'] = 'tapped'; a['events']['changed'] = 'moved'; c.form.events['load'] = 'loaded'; w.save() if hasattr(w, 'save') else None

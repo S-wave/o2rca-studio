@@ -7,9 +7,11 @@ for n, v in (('Gtk', '4.0'), ('Gdk', '4.0'), ('Gsk', '4.0'), ('GtkSource', '5'),
     gi.require_version(n, v)
 from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, GtkSource, Pango
 import helptext as H
+import oap
 import phone as Far
 import project as P
 from helpwin import HelpWindow
+import editing
 import hints
 import sharp
 from phonescreen import PhoneScreen
@@ -19,6 +21,7 @@ import debugger
 APPS = Path(os.environ.get('O2RCA_APPS', Path.home() / 'o2rca-apps'))
 LAST = Path(GLib.get_user_config_dir()) / 'o2rca-studio-last'
 WHERE = Path(GLib.get_user_config_dir()) / 'o2rca-studio-where'   # F5: here or phone
+BY = Path(GLib.get_user_config_dir()) / 'o2rca-studio-by'   # the maker's name, for .oap files
 BLUE, WHITE, DARK = Gdk.RGBA(.25, .62, 1, 1), Gdk.RGBA(1, 1, 1, 1), Gdk.RGBA(.2, .2, .2, 1)
 
 
@@ -49,6 +52,8 @@ class Phone:
         self.send(f'size {size[0]} {size[1]}')
 
     media = None   # called with what the app says about its media activity
+    called = None   # and about its call
+    held = None   # and how its form wants to be held
 
     def send(self, line, more=b''):
         try:
@@ -69,10 +74,14 @@ class Phone:
             w = l.split()
             if w[:1] == [b'frame']:
                 last = tuple(map(int, w[1:4]))
+            elif w[:1] == [b'way'] and len(w) == 3 and self.held:
+                self.held(int(w[1]), w[2] == b'1')
             elif w[:1] == [b'keyboard'] and self.keyboard:
                 self.keyboard(w[1] == b'1')
             elif l.startswith(b'media ') and self.media:
                 self.media(l[6:].decode(errors='replace'))
+            elif l.startswith(b'call ') and self.called:
+                self.called(l[5:].decode(errors='replace'))
         if last:
             k, w, h = last
             n = w * h * 4
@@ -244,27 +253,82 @@ class MediaBar(Gtk.Box):
         return True
 
 
+class CallBar(Gtk.Box):
+    """What the phone would show of the app's call, under it: to answer and hang up here."""
+    SAYS = {1: 'incoming call', 2: 'calling', 3: 'ringing', 4: 'in call', 5: 'on hold'}
+
+    def __init__(self, send):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=['mediabar'], visible=False)
+        self.send, self.state, self.can, self.muted = send, 0, 'mh', False
+        self.who, self.line = (Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, css_classes=[c]) for c in ('name', 'dim'))
+        self.row, self.under = Gtk.Box(spacing=4), ''
+        for x in (self.who, self.line, self.row):
+            self.append(x)
+
+    def tap(self, what):   # like the phone, it knows by itself then
+        self.state = {'answer': 4, 'hold 1': 5, 'hold 0': 4}.get(what, self.state)
+        self.muted = what == 'mute 1' if what.startswith('mute') else self.muted
+        self.send('call ' + what), self.fill()
+
+    def fill(self):
+        while x := self.row.get_first_child():
+            self.row.remove(x)
+        talks = self.state in (4, 5)
+        for word, what, lit in [('answer', 'answer', False)] * (self.state == 1) + [('muted' if self.muted else 'mute', f'mute {int(not self.muted)}', self.muted)] * (talks and 'm' in self.can) \
+                + [('resume' if self.state == 5 else 'hold', f'hold {int(self.state != 5)}', self.state == 5)] * (talks and 'h' in self.can) + [(d, 'dtmf ' + d, False) for d in '123#'] * (talks and 'k' in self.can) \
+                + [('decline', 'decline', False) if self.state == 1 else ('end call', 'end', False)]:
+            b = Gtk.Button(label=word, focus_on_click=False, css_classes=['lit'] if lit else [])
+            b.connect('clicked', lambda b, what=what: self.tap(what))
+            self.row.append(b)
+        self.line.set_text(' / '.join(x for x in (self.SAYS.get(self.state, ''), self.under) if x))
+
+    def hear(self, line):
+        word, _, rest = line.partition(' ')
+        if word == 'state':
+            first, who, self.under = (rest.split('\t') + ['', ''])[:3]
+            if not self.get_visible():
+                self.muted = False
+            self.state = int(first)
+            self.who.set_text(who or 'unknown'), self.set_visible(True)
+        elif word == 'can':
+            self.can = rest
+        elif word == 'muted':
+            self.muted = rest == '1'
+        elif word == 'off':
+            self.state = 0
+            self.set_visible(False)
+        self.fill()
+
+
 class RunWindow(Gtk.Window):
     def __init__(self, studio, program, name, debug=False):
         super().__init__(title=name, default_width=432, default_height=912, css_classes=['phone'], icon_name='o2rca-studio')
         self.studio, self.screen = studio, Screen()
         self.media = MediaBar(lambda line: self.app and self.app.send(line))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        box.append(self.screen), box.append(self.media), self.set_child(box)
+        self.call = CallBar(lambda line: self.app and self.app.send(line))
+        box.append(self.screen), box.append(self.call), box.append(self.media), self.set_child(box)
         self.log = ''
         self.program, self.app = program, None
         self.app = self.screen.app = Phone(program, self.screen.queue_draw, self.said, None, self.ended, more={'O2APP_DEBUG': 'here'} if debug else {})
-        self.app.media = self.media.hear
+        self.app.media, self.app.called, self.app.held = self.media.hear, self.call.hear, self.held
         keys = Gtk.EventControllerKey()
         keys.connect('key-pressed', self.key)
         self.add_controller(keys)
         bar, turn = Gtk.HeaderBar(), Gtk.Button(label='Turn', tooltip_text='Hold the phone the other way (Ctrl+T)', focus_on_click=False)
         turn.connect('clicked', lambda b: self.turn())
         bar.pack_start(turn), self.set_titlebar(bar)
+        self.turner = turn
         self.connect('close-request', lambda w: self.app.stop() or True if self.app else False)
 
-    def turn(self):
-        if self.app:
+    def held(self, way, turns):
+        """Orientation and Autorotate of the form in front: the phone's shell turns, and here this window does."""
+        self.turner.set_sensitive(not way and turns)
+        if way and (way % 2 == 0) != (self.screen.size == P.LAND):
+            self.turn(True)
+
+    def turn(self, always=False):
+        if self.app and (always or self.turner.get_sensitive()):
             self.screen.size = P.LAND if self.screen.size[0] < self.screen.size[1] else (P.WIDE, P.HIGH)
             self.app.send('size %d %d' % self.screen.size)
             self.set_default_size(*((1110, 560) if self.screen.size == P.LAND else (432, 912)))
@@ -282,6 +346,8 @@ class RunWindow(Gtk.Window):
             self.app.send('press backspace')
         elif name in ('Return', 'KP_Enter'):
             self.app.send('press enter')
+        elif name in ('Left', 'Right', 'Up', 'Down', 'Home', 'End', 'Delete') and not state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
+            self.app.send('press ' + name.lower())
         elif state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
             return False
         elif (u := Gdk.keyval_to_unicode(val)) >= 32 and u != 127:
@@ -302,9 +368,11 @@ class RunWindow(Gtk.Window):
 
 class PhoneRun:
     """The app running on the phone: started and watched over ssh, its words come back here."""
-    def __init__(self, studio, project, debug=False):
-        self.studio, self.app, self.log, self.p, self.asked, self.running, self.program = studio, self, '', None, False, False, None
+    def __init__(self, studio, project, debug=False, before=()):
+        self.studio, self.app, self.log, self.p, self.asked, self.running, self.program, self.gone = studio, self, '', None, False, False, None, threading.Event()
         def work():
+            for r in before:   # the phone tries one app at a time: the last one says goodbye first
+                r.gone.wait(5)
             try:
                 ssh = Far.way(lambda t: GLib.idle_add(studio.say, t))
                 Far.push(ssh, project, debug)
@@ -326,6 +394,7 @@ class PhoneRun:
 
     def failed(self, text):
         self.app = None
+        self.gone.set()
         self.studio.run_ended(self, 0, True)
         self.studio.say(text)
         self.studio.show_problems([('', 0, 0, 'error', text)])
@@ -355,6 +424,7 @@ class PhoneRun:
             code = self.p.wait()
         self.p.stdout.close()
         self.app = None
+        self.gone.set()
         self.studio.run_ended(self, code, self.asked)
         if code and not self.running:   # it never came to run: say why
             why = self.log.strip().splitlines()[-1:] or ['The phone does not answer.']
@@ -386,7 +456,7 @@ class TilePicture(Gtk.Widget):
     def show_tile(self, name, icon):
         f = P.Form('tile')
         f.title, f.size = '', (self.W, self.H)
-        f.add('tile', 0, 0, self.W, self.H).update(text=name, heading=1, fontsize=9, **({'icon': icon} if icon else {}))
+        f.add('tile', 0, 0, self.W, self.H).update(text=name, heading=1, letterwidth=22, fontsize=9, **({'icon': icon} if icon else {}))
         t = f.text().encode()
         self.viewer.send(f'form {len(t)}', t)
 
@@ -421,9 +491,11 @@ class Canvas(Gtk.Widget):
         keys.connect('key-pressed', lambda c, v, code, st: self.key(Gdk.keyval_name(v), st))
         wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
         wheel.connect('scroll', self.wheel)
+        self.view, self.over, pinch = None, (0, 0), Gtk.GestureZoom()   # two fingers on the touchpad, or on a screen
+        pinch.connect('begin', self.pinch), pinch.connect('scale-changed', lambda g, by: self.zoom(self.pinched[0] * by, self.pinched[1]))
         drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.COPY)
         drop.connect('drop', self.dropped)
-        for c in (click, move, keys, wheel, drop):
+        for c in (click, move, keys, wheel, pinch, drop):
             self.add_controller(c)
         self.refresh()
 
@@ -470,8 +542,16 @@ class Canvas(Gtk.Widget):
         n = int(self.size[way == Gtk.Orientation.VERTICAL] * self.s + 2 * self.M)
         return (n, n, -1, -1)
 
-    def zoom(self, s):
-        self.s = max(.15, min(1.2, s))
+    def zoom(self, s, at=None):
+        """at: a place in the window around it; what is under it stays under it."""
+        was, self.s = self.s, max(.15, min(1.2, s))
+        if at and self.view:
+            for adj, n, here, middle in ((self.view.get_hadjustment(), self.size[0], at[0], True), (self.view.get_vadjustment(), self.size[1], at[1], False)):
+                page = adj.get_page_size()
+                left = lambda s: max(0, (page - int(n * s + 2 * self.M)) / 2) if middle else 0
+                point = (here + adj.get_value() - left(was) - self.M) / was
+                top = max(page, int(n * self.s + 2 * self.M))
+                adj.configure(max(0, min(top - page, point * self.s + self.M + left(self.s) - here)), 0, top, adj.get_step_increment(), adj.get_page_increment(), page)
         self.queue_resize()
         self.studio.zoomed(self.s)
 
@@ -479,8 +559,20 @@ class Canvas(Gtk.Widget):
         if not c.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
             return False
         self.by_hand = True
-        self.zoom(self.s * (.9 if dy > 0 else 1.1))
+        self.zoom(self.s * 1.1 ** -(dy / 20 if c.get_unit() == Gdk.ScrollUnit.SURFACE else dy), self.over)   # a touchpad counts in dots, a wheel in clicks
         return True
+
+    def pinch(self, g, _):
+        there, x, y = g.get_bounding_box_center()
+        p = Graphene.Point()
+        p.x, p.y = x, y
+        there, p = self.compute_point(self.view, p) if there and self.view else (False, None)
+        self.by_hand, self.pinched = True, (self.s, (p.x, p.y) if there else self.over)
+
+    def whole(self):
+        """All of the phone again, however big the window is."""
+        self.by_hand = False
+        self.fit()
 
     def on_screen(self, c):
         x, y, w, h = c[self.way]
@@ -673,7 +765,7 @@ class Canvas(Gtk.Widget):
             b.append(self.now)
             self.now = a.pop()
             f = P.Form.read(self.now)
-            self.form.title, self.form.events, self.form.controls = f.title, f.events, f.controls
+            self.form.title, self.form.events, self.form.controls, self.form.fullscreen, self.form.orientation, self.form.autorotate = f.title, f.events, f.controls, f.fullscreen, f.orientation, f.autorotate
             self.form.land = f.land
             self.sel = [n for n in self.sel if self.form.control(n)]
             self.studio.dirty(self.form.name)
@@ -687,12 +779,15 @@ class Canvas(Gtk.Widget):
             self.changed()
 
     def copy(self):
-        self.studio.copied = copy.deepcopy(self.chosen())
+        Shared.copied, Shared.home = copy.deepcopy(self.chosen()), self.studio.project
 
     def paste(self):
-        new = []
-        for old in self.studio.copied:
+        new, here = [], self.studio.project
+        for old in copy.deepcopy(Shared.copied):
             c = self.form.add(old['kind'], key=self.way)
+            for key, _, typ, _ in P.KINDS[old['kind']][2]:   # from another app its pictures come along
+                if typ == 'picture' and old.get(key) and Shared.home.folder != here.folder:
+                    old[key] = here.take_picture(Shared.home.folder / old[key])
             c.update({k: v for k, v in copy.deepcopy(old).items() if k not in ('name', 'events', 'kind')})
             for way in ('at', 'wide'):
                 if way in c and way in old:
@@ -702,7 +797,8 @@ class Canvas(Gtk.Widget):
             elif not self.form.land:
                 c.pop('wide', None)
             new.append(c)
-        self.studio.copied = copy.deepcopy(new)
+        if new:
+            Shared.copied, Shared.home = copy.deepcopy(new), here
         if new:
             self.sel = [c['name'] for c in new]
             self.changed()
@@ -740,38 +836,124 @@ class Canvas(Gtk.Widget):
         return True
 
 
-class Studio(Gtk.ApplicationWindow):
+class Shared:
+    """What all windows have together: every app has a window of its own, in one Studio."""
+    copied, home = [], None   # controls, and the project they are from
+    far_screen = None         # there is one phone
+
+    @staticmethod
+    def windows():
+        """The one used last comes first."""
+        app = Gio.Application.get_default()
+        return [w for w in app.get_windows() if isinstance(w, Studio)] if app else []
+
+    @staticmethod
+    def keep(but=None):
+        """Which apps are open, for the next start. The last window that closes leaves its name there."""
+        if open_ := [str(w.project.folder) for w in reversed(Shared.windows()) if w.project and w is not but]:
+            LAST.write_text('\n'.join(open_))
+
+    @staticmethod
+    def phone_asks(text):
+        for i, w in enumerate(Shared.windows()):
+            w.phone_asks('' if i else text)
+        return False
+
+
+class Slim(Gtk.Widget):
+    """Two ways to show the same: the wide one while there is room for it."""
+    def __init__(self, wide, narrow):
+        super().__init__()
+        self.wide, self.narrow = wide, narrow
+        wide.set_parent(self), narrow.set_parent(self)
+
+    def do_measure(self, way, other):
+        w, n = self.wide.measure(way, -1), self.narrow.measure(way, -1)
+        return (n[0], w[1], -1, -1) if way == Gtk.Orientation.HORIZONTAL else (max(w[0], n[0]), max(w[1], n[1]), -1, -1)
+
+    def do_size_allocate(self, w, h, base):
+        roomy = w >= self.wide.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        for x, on in ((self.wide, roomy), (self.narrow, not roomy)):
+            x.set_child_visible(on)
+            if on:
+                x.allocate(w, h, base, None)
+
+
+class Row(Gtk.Widget):
+    """The top of the window: what there is no room for folds into its menu, and the title takes the rest. (GTK's own bar lets its two
+    ends run into each other as soon as both can shrink.)"""
+    GAP = 6
+
+    def __init__(self, title, *widgets):
+        super().__init__(hexpand=True)
+        self.title, self.widgets = title, widgets
+        for w in widgets:
+            w.set_valign(Gtk.Align.CENTER), w.set_parent(self)
+
+    def do_measure(self, way, other):
+        all = [w.measure(way, -1) for w in self.widgets]
+        if way == Gtk.Orientation.VERTICAL:
+            return max(m[0] for m in all), max(m[1] for m in all), -1, -1
+        gaps = self.GAP * (len(all) - 1)
+        return sum(m[0] for m in all) + gaps, 9000, -1, -1   # it wants all there is, or it would be put in the middle
+
+    def do_size_allocate(self, w, h, base):
+        across = Gtk.Orientation.HORIZONTAL
+        wide = {x: x.measure(across, -1)[0 if isinstance(x, Slim) or x is self.title else 1] for x in self.widgets}
+        left = w - sum(wide.values()) - self.GAP * (len(wide) - 1)
+        for x in reversed(self.widgets):   # the phone's buttons unfold first, then the others
+            if isinstance(x, Slim) and (more := x.wide.measure(across, -1)[1] - wide[x]) <= left:
+                wide[x] += more
+                left -= more
+        wide[self.title] += max(0, left)
+        at = 0
+        for x in self.widgets:
+            x.allocate(wide[x], h, -1, Gsk.Transform().translate(Graphene.Point().init(at, 0)))
+            at += wide[x] + self.GAP
+
+
+class Studio(Gtk.ApplicationWindow, editing.Editing):
     def __init__(self, app):
         super().__init__(application=app, title='O²RCA Studio', default_width=1500, default_height=940, css_classes=['studio'], icon_name='o2rca-studio')
-        self.asked_on_phone, self.shown_files = None, []
-        Far.asking = lambda text: GLib.idle_add(self.phone_asks, text)
-        self.far_screen = None
-        self.project, self.tool, self.copied, self.canvases, self.code, self.pages, self.run, self.busy, self.unsaved, self.events_shown, self.filling = None, None, [], {}, {}, {}, None, False, set(), False, False
+        self.asked_on_phone, self.pairing, self.shown_files = None, None, []
+        Far.asking = lambda text: GLib.idle_add(Shared.phone_asks, text)
+        self.project, self.tool, self.canvases, self.code, self.pages, self.run, self.busy, self.unsaved, self.events_shown, self.filling = None, None, {}, {}, {}, None, False, set(), False, False
         bar = Gtk.HeaderBar()
         self.set_titlebar(bar)
-        def button(label, action, tip, **k):
+        name = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, css_classes=['title'], margin_start=8, margin_end=8)   # gets shorter where there is little room
+        self.bind_property('title', name, 'label', GObject.BindingFlags.SYNC_CREATE, lambda b, title: title.removesuffix(' - O²RCA Studio'))
+        row = []
+        def button(label, action, tip, into=None, **k):
             b = Gtk.Button(label=label, action_name='win.' + action, tooltip_text=tip, focus_on_click=False, **k)
-            bar.pack_start(b)
+            into.append(b) if into else row.append(b)
+        def menu(label, tip, *parts):
+            return Gtk.MenuButton(label=label, menu_model=editing.menu(parts), tooltip_text=tip, focus_on_click=False)
         logo = Gtk.Image(file=str(P.HERE / 'logo.svg'), pixel_size=32, margin_start=6, margin_end=10)
-        bar.pack_start(logo)
-        button('New app', 'new', 'Ctrl+Shift+N'), button('Open', 'open', 'Ctrl+O'), button('Save', 'save', 'Ctrl+S')
-        button('Add form', 'addform', 'One more page for this app')
-        button('Add Python', 'addpython', 'A Python helper that runs beside the app and talks with it')
+        row.append(logo)
+        apps, more, far = Gtk.Box(spacing=6), Gtk.Box(spacing=6), Gtk.Box(spacing=6)
+        button('New app', 'new', 'Ctrl+Shift+N, in a window of its own', apps), button('Open', 'open', 'Ctrl+O, in a window of its own', apps), button('Save', 'save', 'Ctrl+S', apps)
+        button('Add form', 'addform', 'One more page for this app', more), button('Add Python', 'addpython', 'A Python helper that runs beside the app and talks with it', more)
+        button('Put on phone', 'publish', 'Give it a tile on the phone', far), button('Make .oap', 'oap', 'O²RCA Application Package: the whole app in one file, to give away. It opens on any phone with O²RCA', far), button('Phone screen', 'phonescreen', 'F8: see the phone and use it from here', far), button('Apps on phone', 'phoneapps', 'What is on the phone, and deleting it', far)
+        row.append(Slim(apps, menu('App', 'New, open, save', (('New app', 'new'), ('Open', 'open'), ('Save', 'save')))))
+        row.append(Gtk.MenuButton(label='Edit', menu_model=editing.menu(editing.MENU), tooltip_text='Find, go somewhere, rename, tidy', focus_on_click=False))
+        row.append(Slim(more, menu('Add', 'A form, a Python helper', (('Form', 'addform'), ('Python helper', 'addpython')))))
         button('▶  Start', 'run', 'F5', css_classes=['start']), button('Stop', 'stop', 'Shift+F5')
         self.where = Gtk.DropDown.new_from_strings(['on this PC', 'on the phone'])
         self.where.set_tooltip_text('Where Start runs your app'), self.where.set_focus_on_click(False), self.where.set_selected(WHERE.exists() and WHERE.read_text().strip() == 'phone')
         self.where.connect('notify::selected', lambda w, p: WHERE.write_text('phone' if w.get_selected() else 'here'))
-        bar.pack_start(self.where)
-        bar.pack_end(Gtk.Button(label='Help', action_name='win.help', tooltip_text='F1: about what is chosen, or the word under the cursor', focus_on_click=False))
-        bar.pack_end(Gtk.Button(label='Apps on phone', action_name='win.phoneapps', tooltip_text='What is on the phone, and deleting it', focus_on_click=False))
-        bar.pack_end(Gtk.Button(label='Phone screen', action_name='win.phonescreen', tooltip_text='F8: see the phone and use it from here', focus_on_click=False))
-        bar.pack_end(Gtk.Button(label='Put on phone', action_name='win.publish', tooltip_text='Give it a tile on the phone', focus_on_click=False))
-        for name, f, keys in (('new', self.new_app, ['<Ctrl><Shift>n']), ('open', self.open_app, ['<Ctrl>o']), ('save', self.save, ['<Ctrl>s']), ('addform', self.add_form, []), ('addpython', self.add_python, []), ('run', self.start, ['F5']), ('stop', self.stop, ['<Shift>F5']), ('over', lambda: self.debug.do('over'), ['F10']), ('into', lambda: self.debug.do('into'), ['F11']), ('out', lambda: self.debug.do('out'), ['<Shift>F11']), ('break', self.toggle_break, ['F9']), ('publish', self.publish, []),
-                              ('build', self.build, ['F6', '<Ctrl><Shift>b']), ('code', lambda: self.go('code'), ['F7']), ('design', lambda: self.go('design'), ['<Shift>F7']), ('props', self.to_props, ['F4']), ('help', self.help, ['F1']), ('phonescreen', self.phone_screen, ['F8']), ('folder', self.open_folder, ['<Ctrl><Shift>o']), ('phoneapps', self.phone_apps, [])):
+        row.append(self.where)
+        row.append(name)
+        row.append(Slim(far, menu('Phone', 'Your app on it, its screen, what is on it', (('Put on phone', 'publish'), ('Make .oap', 'oap'), ('Phone screen', 'phonescreen'), ('Apps on phone', 'phoneapps'), ('Pair', 'pair')))))
+        row.append(Gtk.Button(label='Help', action_name='win.help', tooltip_text='F1: about what is chosen, or the word under the cursor', focus_on_click=False))
+        bar.set_title_widget(Row(name, *row))
+        for name, f, keys in (('new', self.new_app, ['<Ctrl><Shift>n']), ('open', self.open_app, ['<Ctrl>o']), ('save', self.save, ['<Ctrl>s']), ('addform', self.add_form, []), ('addpython', self.add_python, []), ('run', self.start, ['F5']), ('stop', self.stop, ['<Shift>F5']), ('over', lambda: self.debug.do('over'), ['F10']), ('into', lambda: self.debug.do('into'), ['F11']), ('out', lambda: self.debug.do('out'), ['<Shift>F11']), ('break', self.toggle_break, ['F9']), ('publish', self.publish, []), ('oap', self.make_oap, []),
+                              ('build', self.build, ['F6', '<Ctrl><Shift>b']), ('code', lambda: self.go('code'), ['F7']), ('design', lambda: self.go('design'), ['<Shift>F7']), ('props', self.to_props, ['F4']), ('help', self.help, ['F1']), ('phonescreen', self.phone_screen, ['F8']), ('folder', self.open_folder, ['<Ctrl><Shift>o']), ('phoneapps', self.phone_apps, []), ('pair', self.pair_phone, []), ('quit', self.quit, ['<Ctrl>q'])):
             a = Gio.SimpleAction.new(name)
             a.connect('activate', lambda a, p, f=f: f())
             self.add_action(a)
             app.set_accels_for_action('win.' + name, keys)
+        self.status, self.spot = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END), Gtk.Label(xalign=1)
+        self.begin_editing(app)
         self.stack = Gtk.Stack()
         self.set_child(self.stack)
         self.stack.add_named(self.welcome(), 'welcome')
@@ -802,7 +984,7 @@ class Studio(Gtk.ApplicationWindow):
             n += 1
             to = APPS / f'{folder.name} {n}'
         APPS.mkdir(parents=True, exist_ok=True)
-        self.load(P.Project.copy(folder, to))
+        self.bring(P.Project.copy(folder, to))
 
     def side(self, title, child, top=None):
         b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['side'])
@@ -847,6 +1029,8 @@ class Studio(Gtk.ApplicationWindow):
         self.bottom.append_page(self.reports, self.reports.label)
         self.debug = debugger.Panel(self)
         self.bottom.append_page(self.debug, self.debug.label)
+        self.everywhere = editing.Everywhere(self)
+        self.bottom.append_page(self.everywhere, self.everywhere.label)
         middle = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, start_child=self.tabs, end_child=self.bottom, position=5000, resize_end_child=False, shrink_start_child=False, shrink_end_child=False)
         self.files = Gtk.ListBox()
         self.files.connect('row-activated', lambda l, r: self.show_tab(*r.what))
@@ -862,19 +1046,20 @@ class Studio(Gtk.ApplicationWindow):
         folder = Gtk.Box(css_classes=['grid'], margin_end=12, valign=Gtk.Align.CENTER)
         folder.append(Gtk.Button(label='Open folder', action_name='win.folder', tooltip_text='Ctrl+Shift+O: the project in the file manager', focus_on_click=False))
         right = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, position=210, start_child=self.side('app', Gtk.ScrolledWindow(child=self.files, vexpand=True), folder), end_child=self.side('properties', props, kind), shrink_start_child=False, shrink_end_child=False)
-        self.status = Gtk.Label(xalign=0, css_classes=['status'], ellipsize=Pango.EllipsizeMode.END)
+        low = Gtk.Box(css_classes=['status'])
+        low.append(self.status), low.append(self.spot)
         inner = Gtk.Paned(start_child=middle, end_child=right, position=960, resize_end_child=False, shrink_start_child=False, shrink_end_child=False)
         outer = Gtk.Paned(start_child=left, end_child=inner, position=170, resize_start_child=False, shrink_start_child=False, shrink_end_child=False)
         all = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         outer.set_vexpand(True)
-        all.append(outer), all.append(self.status)
+        all.append(outer), all.append(low)
         return all
 
     def say(self, text):
         self.status.set_text(text)
 
     def enabled(self):
-        for n in ('save', 'addform', 'addpython', 'build', 'code', 'design', 'props', 'publish'):
+        for n in ('save', 'addform', 'addpython', 'build', 'code', 'design', 'props', 'publish', 'oap'):
             self.lookup_action(n).set_enabled(bool(self.project))
         self.lookup_action('run').set_enabled(bool(self.project) and not self.busy)
         self.lookup_action('stop').set_enabled(bool(self.run))
@@ -888,7 +1073,7 @@ class Studio(Gtk.ApplicationWindow):
             if folder.exists():
                 return f'There is already an app called "{name}".'
             APPS.mkdir(parents=True, exist_ok=True)
-            self.load(P.Project.new(folder, name, self.picked == 0))
+            self.bring(P.Project.new(folder, name, self.picked == 0))
         self.ask('A new app', 'its name', 'Make it', make, pick=['written in C#', 'written in C'])
 
     def ask(self, title, hint, label, done, text='', pick=None):
@@ -915,10 +1100,23 @@ class Studio(Gtk.ApplicationWindow):
         d = Gtk.FileDialog(title='Open an app', initial_folder=Gio.File.new_for_path(str(APPS if APPS.is_dir() else Path.home())))
         def got(d, r):
             try:
-                self.load(Path(d.select_folder_finish(r).get_path()))
+                self.bring(Path(d.select_folder_finish(r).get_path()))
             except GLib.Error:
                 pass
         d.select_folder(self, None, got)
+
+    def bring(self, project):
+        """An app in a window of its own: the one where it is open already, this one if it is still empty, or a new one."""
+        if not isinstance(project, P.Project):
+            try:
+                project = P.Project(project)
+            except (OSError, ValueError) as e:
+                return self.tell('This is not an O²RCA app', f'{project}\n{e}')
+        w = next((w for w in Shared.windows() if w.project and w.project.folder.resolve() == project.folder.resolve()), None)
+        if not w:
+            w = Studio(self.get_application()) if self.project else self
+            w.load(project)
+        w.present()
 
     def load(self, project):
         try:
@@ -927,15 +1125,16 @@ class Studio(Gtk.ApplicationWindow):
             return self.tell('This is not an O²RCA app', f'{project}\n{e}')
         if self.project and not self.save():
             return
+        self.keep_desk()
         self.stop()
-        if self.far_screen:
-            self.far_screen.close()
         for c in self.canvases.values():
             c.viewer.stop()
         while self.tabs.get_n_pages():
             self.tabs.remove_page(0)
         self.project, self.canvases, self.code, self.pages, self.unsaved = project, {}, {}, {}, set()
         self.reports.clear(), self.reports.look()
+        self.everywhere.show([], ''), self.went.clear()
+        self.went_at = 0
         self.set_title(f'{project.name} - O²RCA Studio')
         self.stack.set_visible_child_name('desk')
         self.show_problems([])
@@ -943,8 +1142,8 @@ class Studio(Gtk.ApplicationWindow):
         self.fill_files()
         self.enabled()
         self.say(str(project.folder))
-        LAST.write_text(str(project.folder))
-        if project.start:
+        Shared.keep()
+        if not self.old_desk() and project.start:
             self.show_tab('design', project.start)
 
     def tell(self, title, text):
@@ -955,15 +1154,65 @@ class Studio(Gtk.ApplicationWindow):
         if self.asked_on_phone:
             self.asked_on_phone.destroy()
             self.asked_on_phone = None
-        if text and (number := re.search(r'\b\d{4}\b', text)):
+        if text and self.pairing:   # its own window shows it
+            self.pairing(text)
+        elif text and (number := re.search(r'\b\d{4}\b(?=\.$)', text)):
             w = Gtk.Window(title='Look at your phone', transient_for=self, modal=True, default_width=420, css_classes=['studio'], resizable=False)
             b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=24, margin_bottom=24, margin_start=24, margin_end=24, css_classes=['welcome'])
             big = Gtk.Label(css_classes=['phone-number'], label=number[0])
-            b.append(Gtk.Label(label='Your phone asks whether to let this computer in.', wrap=True, xalign=0)), b.append(big)
-            b.append(Gtk.Label(label='Tap Allow there if it shows the same number. It asks only once. The phone has to be unlocked.', wrap=True, xalign=0, css_classes=['dim']))
+            new = Far.bridge.state().get('pairing')
+            b.append(Gtk.Label(label=f'Your phone asks whether to pair with "{Far.bridge.called()}".' if new else 'Your phone asks whether to let this computer in.', wrap=True, xalign=0)), b.append(big)
+            b.append(Gtk.Label(label=('Tap Pair there if it shows the same name and number.' if new else 'Tap Allow there if it shows the same number.') + ' It asks only once. The phone has to be unlocked.', wrap=True, xalign=0, css_classes=['dim']))
             w.set_child(b), w.present()
             self.asked_on_phone = w
         return False
+
+    def pair_phone(self):
+        """Phone > Pair: brings this computer and a phone together, or shows that they are, and parts them again."""
+        w = Gtk.Window(title='Pair with a phone', transient_for=self, modal=True, default_width=460, css_classes=['studio'], resizable=False)
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=24, margin_bottom=24, margin_start=24, margin_end=24, css_classes=['welcome'])
+        what, big, more = Gtk.Label(wrap=True, xalign=0), Gtk.Label(css_classes=['phone-number'], visible=False), Gtk.Label(wrap=True, xalign=0, css_classes=['dim'])
+        part, shut = Gtk.Button(label='Unpair', visible=False), Gtk.Button(label='Close')
+        row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        row.append(part), row.append(shut)
+        for x in (what, big, more, row):
+            b.append(x)
+        w.set_child(b)
+        w.open, w.parts = True, (what, big, more, part, shut)   # the tests look at them
+        name = Far.bridge.called()
+        def show(text, number='', small='', paired=False):
+            if w.open:
+                what.set_text(text), big.set_text(number), big.set_visible(bool(number)), more.set_text(small), more.set_visible(bool(small)), part.set_visible(paired), part.set_sensitive(True)
+            return False
+        def asks(text):   # the phone asks right now
+            show(f'Your phone asks whether to pair with "{name}".', Far.bridge.code(), 'Tap Pair there if it shows the same name and number.')
+        def work():
+            was, tries = Far.bridge.paired(), 0
+            while w.open:
+                try:
+                    Far.way(lambda text: None)
+                    over = Far.bridge.state().get('last')
+                    if over == 'old ssh':
+                        raise Far.Away('The phone answers, but does not pair. On the phone: Settings > Developer > Let computers debug.')
+                    return GLib.idle_add(show, 'This computer is paired with your phone.' if was else 'Paired.', '', f'The phone calls it "{name}". They are connected over ' + {'wi-fi': 'Wi-Fi', 'bluetooth': 'Bluetooth'}.get(over, 'the cable') + '. On the phone it is in Settings > Developer.', True)
+                except (Far.Away, OSError) as e:
+                    if 'did not let this computer in' in str(e):
+                        return GLib.idle_add(show, 'Not paired.', '', str(e))
+                    GLib.idle_add(show, 'Connect your phone with the cable and unlock it.', '', 'On the phone: Settings > Developer > Pair a computer.' + (f' {e}' if tries > 2 else ''), was)
+                tries += 1
+                time.sleep(2)
+        def away():
+            gone = Far.bridge.unpair()
+            GLib.idle_add(show, 'This computer is not paired any more.' if gone else 'Forgotten here.', '', '' if gone else 'The phone was not there: remove this computer on it, in Settings > Developer.')
+        def end(*_):
+            w.open, self.pairing = False, None
+            return False
+        part.connect('clicked', lambda *_: (part.set_sensitive(False), threading.Thread(target=away, daemon=True).start()))
+        shut.connect('clicked', lambda *_: w.close()), w.connect('close-request', end)
+        self.pairing = asks
+        show('Looking for your phone…'), w.present()
+        threading.Thread(target=work, daemon=True).start()
+        return w
 
     def fill_files(self):
         self.shown_files = self.project.others()
@@ -1053,7 +1302,7 @@ class Studio(Gtk.ApplicationWindow):
             label = Gtk.Box()
             page.label = Gtk.Label(label=self.tab_name(what, form))
             x = Gtk.Button(icon_name='window-close-symbolic', has_frame=False, focus_on_click=False)
-            x.connect('clicked', lambda b: (self.tabs.remove_page(self.tabs.page_num(page)), self.pages.pop((what, form), None)))
+            x.connect('clicked', lambda b: self.close_tab(page))
             label.append(page.label), label.append(x)
             self.tabs.append_page(page, label)
             self.tabs.set_tab_reorderable(page, True)
@@ -1076,6 +1325,7 @@ class Studio(Gtk.ApplicationWindow):
     def tab_shown(self):
         what, form = self.current()
         c = self.canvases.get(form) if what == 'design' else None
+        self.where_it_is()
         self.chosen(c) if c else self.fill_grid()
         if c:
             self.zoomed(c.s)
@@ -1104,6 +1354,10 @@ class Studio(Gtk.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         view = Gtk.ScrolledWindow(vexpand=True)
         view.set_child(c)
+        over = Gtk.EventControllerMotion(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        over.connect('enter', lambda m, x, y: setattr(c, 'over', (x, y))), over.connect('motion', lambda m, x, y: setattr(c, 'over', (x, y)))
+        view.add_controller(over)
+        c.view = view
         c.tray = Gtk.FlowBox(css_classes=['tray'], selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=9, halign=Gtk.Align.START, margin_start=12, margin_top=6, margin_bottom=6, visible=False)
         ways, first = Gtk.Box(css_classes=['ways'], margin_start=12, margin_top=8, margin_bottom=2), None
         c.ways = {}
@@ -1124,13 +1378,16 @@ class Studio(Gtk.ApplicationWindow):
         return box
 
     def zoomed(self, s):
-        self.say(f'{self.project.folder}      {round(s * 100)} %, Ctrl and wheel to zoom')
+        self.say(f'{self.project.folder}      {round(s * 100)} %, pinch or Ctrl and wheel to zoom')
 
     # ---- the code
     # ---- help
     @staticmethod
     def scheme():
-        return GtkSource.StyleSchemeManager.get_default().get_scheme('classic-dark')
+        all = GtkSource.StyleSchemeManager.get_default()
+        if str(P.HERE) not in all.get_search_path():
+            all.append_search_path(str(P.HERE))
+        return all.get_scheme('o2rca') or all.get_scheme('classic-dark')
 
     def help(self, word=None):
         """F1. In the code: the word under the cursor. In the designer: what is chosen, or the tool."""
@@ -1237,8 +1494,11 @@ class Studio(Gtk.ApplicationWindow):
             v.connect('line-mark-activated', lambda v, i, *a: self.toggle_break(form, i.get_line() + 1))
             v.set_has_tooltip(True)
             v.connect('query-tooltip', lambda v, x, y, k, tip: self.tip_value(form, v, x, y, tip))
-        page = Gtk.ScrolledWindow(child=v)
-        page.view = v
+        v.set_smart_home_end(GtkSource.SmartHomeEndType.BEFORE)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.view, page.bar = v, editing.Bar(self, v, made)
+        v.hands = editing.Hands(self, v, form, made)
+        page.append(page.bar), page.append(Gtk.ScrolledWindow(child=v, vexpand=True))
         return page
 
     def view(self, form):
@@ -1264,6 +1524,7 @@ class Studio(Gtk.ApplicationWindow):
 
     def mark(self, form, found):
         b = self.buffer(form)
+        b.wrong = [(line, col, text) for f, line, col, kind, text in found if f == self.project.code_path(form).name]
         for t in ('error', 'warning'):
             b.remove_tag_by_name(t, b.get_start_iter(), b.get_end_iter())
         for f, line, col, kind, text in found:
@@ -1313,6 +1574,7 @@ class Studio(Gtk.ApplicationWindow):
             form = file
             if not file.endswith(('.c', '.cs')) or not (self.project.folder / file).exists():
                 return
+        self.remember()
         self.show_tab('code', form)
         b, v = self.buffer(form), self.view(form)
         ok, a = b.get_iter_at_line(max(0, line - 1))
@@ -1463,11 +1725,23 @@ class Studio(Gtk.ApplicationWindow):
                 entry.add_controller(twice)
                 go.connect('clicked', lambda b, e=e: self.wire(form, cs[0] if cs else None, e))
                 box.append(entry), box.append(go)
+                box.set_tooltip_text(H.WHEN_HERE.get((cs[0]['kind'] if cs else 'form', e), H.WHEN[e]).replace('`', ''))
                 add(P.EVENTS[e], box)
             return
         if not cs:
             add('Text', self.entry(form.title, lambda t: self.set_form(canvas, t)))
             add('Size', Gtk.Label(label='%d × %d' % canvas.size, xalign=0))
+            full = Gtk.CheckButton(active=bool(form.fullscreen), tooltip_text='No heading and no status bar')
+            full.connect('toggled', lambda b: self.set_full(canvas, int(b.get_active())))
+            add('Fullscreen', full)
+            way = Gtk.DropDown.new_from_strings(list(P.WAYS.values()))
+            way.set_tooltip_text('How the phone shows it. Auto: however it is held')
+            way.set_selected(list(P.WAYS).index(form.orientation))
+            way.connect('notify::selected', lambda d, _: self.set_way(canvas, orientation=list(P.WAYS)[d.get_selected()]))
+            add('Orientation', way)
+            turns = Gtk.CheckButton(active=bool(form.autorotate), tooltip_text='It turns with the phone. With an Orientation: only between the two ways of that kind')
+            turns.connect('toggled', lambda b: self.set_way(canvas, autorotate=int(b.get_active())))
+            add('Autorotate', turns)
             return
         if len(cs) == 1:
             add('(Name)', self.entry(cs[0]['name'], lambda t: self.rename(canvas, cs[0], t)))
@@ -1589,6 +1863,15 @@ class Studio(Gtk.ApplicationWindow):
         canvas.form.title = title
         canvas.changed()
 
+    def set_full(self, canvas, on):
+        canvas.form.fullscreen = on
+        canvas.changed()
+
+    def set_way(self, canvas, **what):
+        for k, v in what.items():
+            setattr(canvas.form, k, v)
+        canvas.changed()
+
     def set_event(self, canvas, events, e, t):
         if t and (bad := P.name_problem(t)):
             self.say(bad)
@@ -1606,7 +1889,7 @@ class Studio(Gtk.ApplicationWindow):
         for n in self.project.forms:   # the code follows
             a, b = (old, new) if n == form.name else (f'{form.name}.{old}', f'{form.name}.{new}') if self.sharp(n) else (f'{form.name}_{old}', f'{form.name}_{new}')
             t = self.text(n)
-            if (r := P.rename_in_code(t, a, b)) != t:
+            if (r := P.rename_in_code(t, a, b, self.kind(n))) != t:
                 buf = self.buffer(n)
                 buf.begin_user_action(), buf.delete(buf.get_start_iter(), buf.get_end_iter()), buf.insert(buf.get_start_iter(), r), buf.end_user_action()
         canvas.changed()
@@ -1629,7 +1912,7 @@ class Studio(Gtk.ApplicationWindow):
     def menu(self, c, x, y):
         one = c.chosen()
         self.popup(c, x, y, [('Help on this' if one else 'Help', self.help), ('View code', lambda: self.go('code'))] + ([('Write its event', lambda: self.wire(c.form, one[0], None))] if len(one) == 1 else []) +
-                   ([('Bring to front', lambda: c.order(True)), ('Send to back', lambda: c.order(False)), ('Copy', c.copy), ('Delete', c.remove)] if one else []) + ([('Paste', c.paste)] if self.copied else []) + ([('Arrange landscape for me', c.arrange)] if c.way == 'wide' and c.form.land else []))
+                   ([('Bring to front', lambda: c.order(True)), ('Send to back', lambda: c.order(False)), ('Copy', c.copy), ('Delete', c.remove)] if one else []) + ([('Paste', c.paste)] if Shared.copied else []) + ([('Arrange landscape for me', c.arrange)] if c.way == 'wide' and c.form.land else []))
 
     # ---- building and running
     def output(self, text):
@@ -1717,7 +2000,11 @@ class Studio(Gtk.ApplicationWindow):
 
     def launch(self, program, debug=False):
         if self.where.get_selected():
-            self.run = PhoneRun(self, self.project, debug)
+            before = [w for w in Shared.windows() if w is not self and isinstance(w.run, PhoneRun)]
+            self.run = PhoneRun(self, self.project, debug, [w.run for w in before])
+            for w in before:
+                w.run.stop()
+                w.say(f'{self.project.name} took its place on the phone.')
             self.bottom.set_current_page(1)
             self.enabled()
             return self.say('Sending it to the phone…')
@@ -1796,6 +2083,100 @@ class Studio(Gtk.ApplicationWindow):
         w.present()
         self.publishing = (w, name, icon, go, off, note)
 
+    # ---- the whole app in one file
+    def make_oap(self):
+        project = self.project
+        w = Gtk.Window(title='Make an O²RCA Application Package', transient_for=self, modal=True, resizable=False, css_classes=['studio'])
+        out = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
+        row, side = Gtk.Box(spacing=20), Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=['grid'], width_request=320)
+        tile, icons = TilePicture(), ['(none)', *P.ICONS]
+        name, version, about = Gtk.Entry(text=project.tile or project.name, max_length=40), Gtk.Entry(text=project.version or '1.0', max_length=23), Gtk.Entry(text=project.about, max_length=200, placeholder_text='one or two sentences')
+        by = Gtk.Entry(text=BY.read_text().strip() if BY.exists() else '', max_length=40, placeholder_text='any name you like, or nothing')
+        icon = Gtk.DropDown.new_from_strings(icons)
+        icon.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, 'string')), icon.set_enable_search(True), icon.set_selected(icons.index(project.icon) if project.icon in icons else 0)
+        back = Gtk.CheckButton(label='Goes on in the background', active=project.back == '1', margin_top=8, tooltip_text='It starts with the phone, and closing its card does not end it. For apps that wait for messages.')
+        ready = Gtk.CheckButton(label='The program', active=True, tooltip_text='Your phone builds it, so it has to be connected. Nobody sees your code.')
+        source = Gtk.CheckButton(label='Its C code', group=ready, tooltip_text='Needs no phone now. The phone that installs it builds it, and everybody can read your code.')
+        for label, x in (("The tile's name", name), ('Its icon', icon), ('Version', version), ('Made by', by), ('What it is', about)):
+            side.append(Gtk.Label(label=label, xalign=0, margin_top=0 if x is name else 8)), side.append(x)
+        for x in (back, Gtk.Label(label='What goes in', xalign=0, margin_top=8), ready, source):
+            side.append(x)
+        note, care = Gtk.Label(xalign=0, wrap=True, max_width_chars=60, visible=False), Gtk.Label(xalign=0, wrap=True, max_width_chars=60, visible=False, css_classes=['error'])
+        ends, go, show = Gtk.Box(spacing=10), Gtk.Button(label='Make it', css_classes=['start']), Gtk.Button(label='Show the file', visible=False)
+        ends.append(go), ends.append(show)
+        row.append(tile), row.append(side), out.append(row)
+        for x in (care, note, ends):
+            out.append(x)
+        w.set_child(out)
+        chosen = lambda: '' if not icon.get_selected() else icons[icon.get_selected()]
+        words = lambda e: ' '.join(e.get_text().split())
+        made = []
+        def look(*_):
+            tile.show_tile(words(name) or ' ', chosen())
+            wrong = oap.version_problem(words(version))
+            go.set_sensitive(bool(words(name)) and not wrong and not self.busy)
+            if wrong:
+                tell(wrong, True)
+            elif note.has_css_class('error') and note.get_text().startswith('A version'):
+                note.set_visible(False)
+        def tell(text, bad=False):
+            note.set_text(text), note.set_visible(True), note.set_css_classes(['error'] if bad else ['dim'])
+        def keep():
+            project.tile, project.icon, project.back, project.version, project.about = words(name), chosen(), '1' if back.get_active() else '', words(version), words(about)
+            BY.write_text(words(by) + '\n')
+            return self.save()
+        def ask(*_):
+            if not keep():
+                return
+            d = Gtk.FileDialog(title='Where to', initial_name=oap.file_name(project))
+            if folder := GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD):
+                d.set_initial_folder(Gio.File.new_for_path(folder))
+            def there(d, r):
+                try:
+                    act(Path(d.save_finish(r).get_path()))
+                except GLib.Error:
+                    pass
+            d.save(w, None, there)
+        def act(path):
+            path = path if path.suffix == '.oap' else path.with_name(path.name + '.oap')
+            with_code, whose = source.get_active(), words(by)
+            self.busy = True
+            self.enabled(), look(), show.set_visible(False), tell('Making it…')
+            def work():
+                try:
+                    program, found, said = project.build()
+                    if not program:
+                        GLib.idle_add(lambda: self.show_problems(found) and False)
+                        raise Far.Away('Your code has errors. They are in the Error list.')
+                    inside = {'code': Far.code(project, files=False)} if with_code else {'program': Far.program(Far.way(lambda t: GLib.idle_add(tell, t)), project)}
+                    size = oap.make(path, project, whose, **inside)
+                    GLib.idle_add(done, f'{path.name} is made, {size / 1e6:.1f} MB. Copy it to a phone and tap it in Files.', False, path)
+                except (Far.Away, oap.Not, OSError) as e:
+                    GLib.idle_add(done, str(e), True, None)
+            threading.Thread(target=work, daemon=True).start()
+        def done(text, bad, path):
+            self.busy = False
+            self.enabled()
+            self.say(text)
+            made[:] = [path] if path else []
+            if w.get_visible():
+                look(), tell(text, bad), show.set_visible(bool(path))
+            return False
+        if found := oap.secrets_in(project):
+            f, n = found[0]
+            care.set_text(f'{f}, line {n}{" and others" if len(found) > 1 else ""}: that looks like a key or a password. Whoever has the file can read it out of the app, also without the code.'), care.set_visible(True)
+        for e in (name, version):
+            e.connect('changed', look)
+        icon.connect('notify::selected', look), go.connect('clicked', ask)
+        show.connect('clicked', lambda b: made and Gtk.FileLauncher.new(Gio.File.new_for_path(str(made[0]))).open_containing_folder(w, None, None))
+        esc = Gtk.EventControllerKey()
+        esc.connect('key-pressed', lambda c, v, *a: v == Gdk.KEY_Escape and (w.close() or True))
+        w.add_controller(esc)
+        w.connect('close-request', lambda w: (tile.viewer.stop(), False)[1])
+        look()
+        w.present()
+        self.making = {'window': w, 'name': name, 'icon': icon, 'version': version, 'by': by, 'about': about, 'code': source, 'note': note, 'care': care, 'go': go, 'keep': keep, 'act': act}
+
     # ---- what is on the phone
     def open_folder(self):
         """The project in the file manager, as it is now."""
@@ -1810,9 +2191,9 @@ class Studio(Gtk.ApplicationWindow):
 
     def phone_screen(self):
         """The phone, live, in a window of its own."""
-        if not self.far_screen:
-            self.far_screen = PhoneScreen(lambda: setattr(self, 'far_screen', None))
-        self.far_screen.present()
+        if not Shared.far_screen:
+            Shared.far_screen = PhoneScreen(lambda: setattr(Shared, 'far_screen', None))
+        Shared.far_screen.present()
 
     def phone_apps(self):
         w = Gtk.Window(title='Apps on the phone', transient_for=self, modal=True, default_width=560, default_height=460, css_classes=['studio'])
@@ -1960,7 +2341,7 @@ class Studio(Gtk.ApplicationWindow):
     def tip_value(self, form, v, x, y, tip):
         """The mouse over a name while the app stands still: what is in it."""
         if not self.debug.values:
-            return False
+            return self.tip_here(form, v, x, y, tip)
         ok, a = v.get_iter_at_location(*v.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y)))
         if not ok:
             return False
@@ -2011,16 +2392,34 @@ class Studio(Gtk.ApplicationWindow):
     def leave(self, *_):
         if self.project and not self.save():
             return True
+        self.keep_desk()
         self.stop()
         for c in self.canvases.values():
             c.viewer.stop()
+        Shared.keep(but=self)
+        if Shared.far_screen and Shared.windows() in ([self], []):
+            Shared.far_screen.close()
         return False
+
+    def quit(self):
+        """All windows at once; the next start brings all of them back."""
+        all = Shared.windows()
+        folders = [str(w.project.folder) for w in reversed(all) if w.project]
+        for w in all:
+            if w.leave():   # it could not be saved: this window stays, and says why
+                return w.present()
+            w.destroy()
+        if folders:
+            LAST.write_text('\n'.join(folders))
 
 
 class App(Gtk.Application):
     def __init__(self):
         super().__init__(application_id='o2rca.studio', flags=Gio.ApplicationFlags.HANDLES_OPEN)
-        self.window = None
+
+    @property
+    def window(self):
+        return next(iter(Shared.windows()), None)
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -2028,22 +2427,22 @@ class App(Gtk.Application):
         Gtk.Settings.get_default().set_property('gtk-application-prefer-dark-theme', True)
         css = Gtk.CssProvider()
         css.load_from_path(str(P.HERE / 'style.css'))
-        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)   # above the desktop's own gtk.css: half of its colours and half of ours cannot be read
+        Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(P.HERE / 'icons'))   # our icon, wherever the Studio lies
         P.runtime()
 
-    def show(self, folder=None):
-        self.window = self.window or Studio(self)
-        self.window.present()
-        if folder:
-            self.window.load(Path(folder))
+    def show(self, *folders):
+        w = self.window or Studio(self)
+        w.present()
+        for f in folders:
+            w.bring(Path(f))
 
     def do_activate(self):
-        last = Path(LAST.read_text().strip()) if LAST.exists() else None
-        self.show(last if not self.window and last and (last / 'app.o2app').exists() else None)
+        last = [f for f in LAST.read_text().splitlines() if f and (Path(f) / 'app.o2app').exists()] if LAST.exists() and not self.window else []
+        self.show(*last)
 
     def do_open(self, files, n, hint):
-        p = Path(files[0].get_path())
-        self.show(p if p.is_dir() else p.parent)
+        self.show(*(p if p.is_dir() else p.parent for p in (Path(f.get_path()) for f in files)))
 
 
 if __name__ == '__main__':

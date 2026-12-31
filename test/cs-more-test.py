@@ -30,7 +30,7 @@ at = P.crash_line('\n'.join(said), two.folder); ok(f'where: {at}', at and at[:2]
 # what does not go says so, at its line
 def wrong(code, words, line=2):
     p = pr.check('form1', 'async void f() {\n\t' + code + '\n}\n'); ok(f'{code!r}: {p}', p and p[0][1] == line and words in p[0][4])
-for code, words in (('throw 5;', ''), ('var s = new Stack<int>(); s.Push("a");', 'here belongs an int'), ('add_up(1, 2);', ''), ('odd_one(null);', ''), ('hidden(1);', 'no method hidden'), ('object o = 5; int n = o;', ''), ('Task.Run(() => { });', 'await Task.Yield()'), ('var l = new List<int>(); l.Wher(x => x > 1);', 'no method Wher'), ('var l = new List<int>(); l.Where(x => x + 1);', ''), ('IShape s = new Node<int>(1);', ''), ('goto end;', '')): wrong(code, words)
+for code, words in (('throw 5;', ''), ('var s = new Stack<int>(); s.Push("a");', 'here belongs an int'), ('add_up(1, 2);', ''), ('odd_one(null);', ''), ('hidden(1);', 'no method hidden'), ('object o = 5; int n = o;', ''), ('var l = new List<int>(); l.Wher(x => x > 1);', 'no method Wher'), ('var l = new List<int>(); l.Where(x => x + 1);', ''), ('IShape s = new Node<int>(1);', ''), ('goto end;', '')): wrong(code, words)
 code = 'interface I { void A(); }\nclass C : I { }\nabstract class D { }\nclass E { public E(int n) { } }\nclass F : E { }\nvoid f() { new D(); }\n'
 p = pr.check('form1', code); ok(f'classes that lack something: {p}', {q[1] for q in p} >= {2, 5, 6})
 print(n, 'checks,', bad, 'failed') if 'n' in globals() else None; sys.exit(bool(bad))

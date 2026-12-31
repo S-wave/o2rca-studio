@@ -1,11 +1,11 @@
 /* The world outside an app: the internet, other programs, sound, pictures, what is kept. Part of o2app.c.
  * Everything slow happens in threads; what they bring is handed over on the app's own thread. */
-typedef struct Ev { struct Ev *next; void (*f)(struct Ev *); Answer done; Link *link; char *text; int ok, code; } Ev;
+typedef struct Ev { struct Ev *next; void (*f)(struct Ev *); Answer done; Link *link; char *text; int ok, code; char *heads; size_t n; } Ev;
 static pthread_mutex_t world = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t work = PTHREAD_COND_INITIALIZER; static Ev *ev_first, *ev_last; static int bell = -1;
 static void ring(Ev *e) { pthread_mutex_lock(&world); e->next = NULL; if (ev_last) ev_last->next = e; else ev_first = e; ev_last = e; pthread_mutex_unlock(&world); uint64_t one = 1; if (write(bell, &one, 8) < 0) {} }
 static void post(void (*f)(Ev *), Answer done, Link *l, int ok, int code, char *text) { Ev *e = calloc(1, sizeof *e); if (!e) { free(text); return; } e->f = f; e->done = done; e->link = l; e->ok = ok; e->code = code; e->text = text; ring(e); }
 static void world_begins(void) { if (bell < 0) bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK); }
-static void world_said(void) { uint64_t n; if (read(bell, &n, 8) < 0) {} for (int i = 0; i < 200 && !leaving; i++) { pthread_mutex_lock(&world); Ev *e = ev_first; if (e && !(ev_first = e->next)) ev_last = NULL; int more = ev_first != NULL; pthread_mutex_unlock(&world); if (!e) return; e->f(e); free(e->text); free(e); dirty = 1; if (i == 199 && more) { n = 1; if (write(bell, &n, 8) < 0) {} } } }
+static void world_said(void) { uint64_t n; if (read(bell, &n, 8) < 0) {} for (int i = 0; i < 200 && !leaving; i++) { pthread_mutex_lock(&world); Ev *e = ev_first; if (e && !(ev_first = e->next)) ev_last = NULL; int more = ev_first != NULL; pthread_mutex_unlock(&world); if (!e) return; e->f(e); free(e->text); free(e->heads); free(e); dirty = 1; if (i == 199 && more) { n = 1; if (write(bell, &n, 8) < 0) {} } } }
 static void thread(void *(*f)(void *), void *a) { world_begins(); pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED); if (pthread_create(&t, &at, f, a)) fprintf(stderr, "no more threads\n"); pthread_attr_destroy(&at); }
 
 /* ---- texts ---- */
@@ -73,30 +73,51 @@ static int curl_there(void) {
     static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER; static int is; pthread_mutex_lock(&one); if (!is) { void *l = dlopen("libcurl.so.4", RTLD_NOW); is = -1; int (*all)(long) = NULL; if (l) { *(void **)&all = dlsym(l, "curl_global_init"); *(void **)&cu.init = dlsym(l, "curl_easy_init"); *(void **)&cu.set = dlsym(l, "curl_easy_setopt"); *(void **)&cu.go = dlsym(l, "curl_easy_perform"); *(void **)&cu.end = dlsym(l, "curl_easy_cleanup"); *(void **)&cu.info = dlsym(l, "curl_easy_getinfo"); *(void **)&cu.why = dlsym(l, "curl_easy_strerror"); *(void **)&cu.add = dlsym(l, "curl_slist_append"); *(void **)&cu.drop = dlsym(l, "curl_slist_free_all"); *(void **)&cu.hear = dlsym(l, "curl_ws_recv"); *(void **)&cu.say = dlsym(l, "curl_ws_send"); if (all && !all(3) && cu.init && cu.set && cu.go && cu.end && cu.info && cu.why && cu.add && cu.drop) is = 1; } }
     pthread_mutex_unlock(&one); return is > 0;
 }
-typedef struct { char *b; size_t n, most; FILE *to; } Gather;
-static size_t gather(char *d, size_t a, size_t b, void *p) { Gather *g = p; size_t n = a * b; if (g->to) return fwrite(d, 1, n, g->to); if (g->n + n > g->most) return 0; char *q = realloc(g->b, g->n + n + 1); if (!q) return 0; g->b = q; memcpy(q + g->n, d, n); g->n += n; q[g->n] = 0; return n; }
+typedef struct Job { struct Job *next; char *method, *url, *headers, *body, *file; Answer done; double most; int number, live; _Atomic int stop; } Job;   /* live: done() gets every piece as it comes */
+typedef struct { char *b; size_t n, most; FILE *to; Job *job; void *c; char *heads; size_t heads_n; int said; double until; } Gather;
+static int now_code; static const char *now_heads; static const void *now_piece; static size_t now_bytes;
+static void answered(Ev *e) { now_code = e->code; now_heads = e->heads; now_piece = e->text; now_bytes = e->n; if (e->done) e->done(e->ok, e->text ? e->text : ""); now_heads = NULL; now_piece = NULL; now_bytes = 0; }
+static void post_answer(Job *j, int ok, int code, char *text, size_t n, char *heads) { Ev *e = calloc(1, sizeof *e); if (!e) { free(text); free(heads); return; } e->f = answered; e->done = j->done; e->ok = ok; e->code = code; e->text = text; e->n = n; e->heads = heads; ring(e); }
+static size_t head(char *d, size_t a, size_t b, void *p) {   /* one line of what the server says before its answer */
+    Gather *g = p; size_t n = a * b, k = n; while (k && (d[k - 1] == '\r' || d[k - 1] == '\n')) k--;
+    if (k > 5 && !strncasecmp(d, "HTTP/", 5)) { free(g->heads); g->heads = NULL; g->heads_n = 0; return n; }   /* after a redirect they come again */
+    if (!k) { long code = 0; cu.info(g->c, 0x200000 + 2, &code); if (g->job && g->job->live && !g->said && code >= 200 && !(code / 100 == 3 && g->heads && strcasestr(g->heads, "location:"))) { g->said = 1; post_answer(g->job, 2, (int)code, NULL, 0, g->heads ? strdup(g->heads) : NULL); } return n; }
+    if (g->heads_n + k + 2 > 1 << 20) return 0; char *q = realloc(g->heads, g->heads_n + k + 2); if (!q) return 0; g->heads = q; memcpy(q + g->heads_n, d, k); g->heads_n += k; q[g->heads_n++] = '\n'; q[g->heads_n] = 0; return n;
+}
+static int still(void *p, int64_t a, int64_t b, int64_t c, int64_t d) { Gather *g = p; (void)a; (void)b; (void)c; (void)d; return g->job->stop || (g->until && !g->said && seconds() > g->until); }
+static size_t gather(char *d, size_t a, size_t b, void *p) { Gather *g = p; size_t n = a * b; if (g->job && g->job->live) { char *t = malloc(n + 1); if (!t) return 0; memcpy(t, d, n); t[n] = 0; if (!n) { free(t); return n; } long code = 0; cu.info(g->c, 0x200000 + 2, &code); post_answer(g->job, 1, (int)code, t, n, g->heads ? strdup(g->heads) : NULL); return n; } if (g->to) return fwrite(d, 1, n, g->to); if (g->n + n > g->most) return 0; char *q = realloc(g->b, g->n + n + 1); if (!q) return 0; g->b = q; memcpy(q + g->n, d, n); g->n += n; q[g->n] = 0; return n; }
 static void *header_lines(const char *h) { void *l = NULL; while (h && *h) { size_t n = strcspn(h, "\n"); char *one = strndup(h, n); if (one && n) l = cu.add(l, one); free(one); h += n; if (*h) h++; } return l; }
 static void curl_usual(void *c, const char *url) { cu.set(c, 10002, url); cu.set(c, 99, 1L); cu.set(c, 78, 15L); cu.set(c, 52, 1L); cu.set(c, 68, 8L); cu.set(c, 10018, "O2RCA-app/1.0"); }
 /* 1: it came. Without a file it is in g. */
-static int get(const char *method, const char *url, const char *headers, const char *body, Gather *g, int *code, char *why, size_t room) {
+static int get(const char *method, const char *url, const char *headers, const char *body, double most, Gather *g, int *code, char *why, size_t room) {
     if (!curl_there()) { snprintf(why, room, "libcurl is not here"); return 0; } void *c = cu.init(), *h = header_lines(headers); long status = 0; if (!c) return 0; curl_usual(c, url); cu.set(c, 10318, "http,https"); cu.set(c, 20011, gather); cu.set(c, 10001, g); cu.set(c, 10102, ""); cu.set(c, 19, 1L); cu.set(c, 20, 60L); if (h) cu.set(c, 10023, h);
-    if (body) { cu.set(c, 30120, (int64_t)strlen(body)); cu.set(c, 10015, body); } if (method && *method) cu.set(c, 10036, method); int r = cu.go(c); cu.info(c, 0x200000 + 2, &status); cu.end(c); cu.drop(h); *code = (int)status; if (r) snprintf(why, room, "%s", cu.why(r)); return !r && status >= 200 && status < 300;
+    g->c = c; cu.set(c, 20079, head); cu.set(c, 10029, g); if (g->job) { cu.set(c, 43, 0L); cu.set(c, 20219, still); cu.set(c, 10057, g); if (g->job->live) { if (most > 0) g->until = seconds() + most; most = 0; cu.set(c, 20, 900L); } }
+    if (body) { cu.set(c, 30120, (int64_t)strlen(body)); cu.set(c, 10015, body); } if (method && *method) cu.set(c, 10036, method); if (method && !strcmp(method, "HEAD")) cu.set(c, 44, 1L); if (most > 0) cu.set(c, 155, (long)(most * 1000 + 1)); int r = cu.go(c); cu.info(c, 0x200000 + 2, &status); cu.end(c); cu.drop(h); *code = r ? 0 : (int)status; if (r) { snprintf(why, room, "%s", g->job && g->job->stop ? "stopped" : r == 28 || (r == 42 && g->until && !g->said) ? "it took too long" : cu.why(r)); free(g->b); g->b = NULL; } if (!g->job) { free(g->heads); g->heads = NULL; } return !r && status >= 200 && status < 300;
 }
-typedef struct Job { struct Job *next; char *method, *url, *headers, *body, *file; Answer done; } Job; static Job *job_first, *job_last; static int workers, idle; static int now_code;
+static Job *job_first, *job_last, *on_way[8]; static int workers, idle; static double most_next; static int jobs_n;
+void fetch_timeout(double seconds) { most_next = seconds; }
 int fetch_status(void) { return now_code; }
-static void answered(Ev *e) { now_code = e->code; if (e->done) e->done(e->ok, e->text ? e->text : ""); }
+int fetch_number(void) { return jobs_n; }
+void fetch_stop(int number) { pthread_mutex_lock(&world); for (Job *j = job_first; j; j = j->next) if (j->number == number) j->stop = 1; for (int i = 0; i < 8; i++) if (on_way[i] && on_way[i]->number == number) on_way[i]->stop = 1; pthread_mutex_unlock(&world); }
+const void *fetch_piece(int *bytes) { *bytes = (int)now_bytes; return now_piece; }
+const char *fetch_header(const char *name) {
+    if (!now_heads || !name) return NULL; if (!*name) return now_heads; size_t n = strlen(name); char *out = NULL;
+    for (const char *h = now_heads; *h;) { size_t k = strcspn(h, "\n"); if (k > n && h[n] == ':' && !strncasecmp(h, name, n)) { const char *v = h + n + 1, *e = h + k; while (v < e && *v == ' ') v++; char *more = NULL; if (asprintf(&more, "%s%s%.*s", out ? out : "", out ? ", " : "", (int)(e - v), v) > 0) { free(out); out = more; } } h += k; if (*h) h++; } return out ? lent(out) : NULL;
+}
 static void picture_job(Job *j);
 static void *worker(void *u) {
-    (void)u; for (;;) { pthread_mutex_lock(&world); idle++; while (!job_first) pthread_cond_wait(&work, &world); idle--; Job *j = job_first; if (!(job_first = j->next)) job_last = NULL; pthread_mutex_unlock(&world);
-        if (!j->url[0]) picture_job(j); else { Gather g = {.most = 64 << 20}; char why[200] = "", part_[1300]; int code = 0, ok; if (j->file) { snprintf(part_, sizeof part_, "%s.part", j->file); g.to = fopen(part_, "we"); } if (j->file && !g.to) { ok = 0; snprintf(why, sizeof why, "%s cannot be written", j->file); } else ok = get(j->method, j->url, j->headers, j->body, &g, &code, why, sizeof why);
-            if (g.to) { if (fclose(g.to)) ok = 0; if (ok ? rename(part_, j->file) : unlink(part_)) ok = 0; } post(answered, j->done, NULL, ok, code, ok || g.b ? j->file ? strdup(ok ? j->file : why) : g.b : strdup(why)); if (j->file) free(g.b); }
+    (void)u; for (;;) { pthread_mutex_lock(&world); idle++; while (!job_first) pthread_cond_wait(&work, &world); idle--; Job *j = job_first; if (!(job_first = j->next)) job_last = NULL; int at = 0; while (at < 7 && on_way[at]) at++; on_way[at] = j; pthread_mutex_unlock(&world);
+        if (!j->url[0]) picture_job(j); else { Gather g = {.most = 64 << 20, .job = j}; char why[200] = "", part_[1300]; int code = 0, ok; if (j->file) { snprintf(part_, sizeof part_, "%s.part", j->file); g.to = fopen(part_, "we"); } if (j->file && !g.to) { ok = 0; snprintf(why, sizeof why, "%s cannot be written", j->file); } else if (j->stop) { ok = 0; snprintf(why, sizeof why, "stopped"); } else ok = get(j->method, j->url, j->headers, j->body, j->most, &g, &code, why, sizeof why);
+            if (g.to) { if (fclose(g.to)) ok = 0; if (ok ? rename(part_, j->file) : unlink(part_)) ok = 0; } if (j->live) { post_answer(j, 0, code, strdup(code ? "" : why), 0, g.heads); free(g.b); } else { int text = j->file || !(ok || g.b); post_answer(j, ok, code, j->file ? strdup(ok ? j->file : why) : text ? strdup(why) : g.b, text ? 0 : g.n, g.heads); if (j->file) free(g.b); } }
+        pthread_mutex_lock(&world); on_way[at] = NULL; pthread_mutex_unlock(&world);
         free(j->method); free(j->url); free(j->headers); free(j->body); free(j->file); free(j); } return NULL;
 }
 static char *copy(const char *s) { return s ? strdup(s) : NULL; }
-static void queue_job(const char *method, const char *url, const char *headers, const char *body, const char *file, Answer done) { Job *j = calloc(1, sizeof *j); if (!j) return; *j = (Job){NULL, copy(method), strdup(url), copy(headers), copy(body), copy(file), done}; pthread_mutex_lock(&world); if (job_last) job_last->next = j; else job_first = j; job_last = j; int more = !idle && workers < 8; if (more) workers++; pthread_cond_signal(&work); pthread_mutex_unlock(&world); if (more) thread(worker, NULL); }
-void fetch(const char *url, Answer done) { queue_job(NULL, url, NULL, NULL, NULL, done); }
-void fetch_with(const char *method, const char *url, const char *headers, const char *body, Answer done) { queue_job(method, url, headers, body, NULL, done); }
-void download(const char *url, const char *file, Answer done) { queue_job(NULL, url, NULL, NULL, file, done); }
+static void queue_job(const char *method, const char *url, const char *headers, const char *body, const char *file, Answer done, int live) { Job *j = calloc(1, sizeof *j); if (!j) return; *j = (Job){NULL, copy(method), strdup(url), copy(headers), copy(body), copy(file), done, most_next, ++jobs_n, live, 0}; most_next = 0; pthread_mutex_lock(&world); if (job_last) job_last->next = j; else job_first = j; job_last = j; int more = !idle && workers < 8; if (more) workers++; pthread_cond_signal(&work); pthread_mutex_unlock(&world); if (more) thread(worker, NULL); }
+void fetch(const char *url, Answer done) { queue_job(NULL, url, NULL, NULL, NULL, done, 0); }
+void fetch_with(const char *method, const char *url, const char *headers, const char *body, Answer done) { queue_job(method, url, headers, body, NULL, done, 0); }
+void fetch_stream(const char *method, const char *url, const char *headers, const char *body, void (*part)(int more, const char *text)) { queue_job(method, url, headers, body, NULL, part, 1); }
+void download(const char *url, const char *file, Answer done) { queue_job(NULL, url, NULL, NULL, file, done, 0); }
 
 /* ---- other programs, and connections that stay open: a line in, a line out ---- */
 struct Link { void (*heard)(Link *, const char *); void (*ended)(Link *); int to, from, closed, wake; pid_t pid; char *url, *headers; struct Out { struct Out *next; char *s; } *out_first, *out_last; void *data; };
@@ -177,7 +198,7 @@ static void tidy(const char *folder) { DIR *d = opendir(folder); struct dirent *
 static void picture_job(Job *j) {   /* its name is in file: an address, or a file that is not a PNG */
     static int tidied; char folder[700], kept[760], raw[800]; const char *home = getenv("HOME"), *base = getenv("O2APP_CACHE"); if (base) snprintf(folder, sizeof folder, "%s", base); else snprintf(folder, sizeof folder, "%s/.cache/o2rca-apps", home ? home : "/tmp"); make_folders(folder); if (!__sync_lock_test_and_set(&tidied, 1)) tidy(folder);
     snprintf(kept, sizeof kept, "%s/%016llx.png", folder, (unsigned long long)hash_of(j->file)); snprintf(raw, sizeof raw, "%s.%d.%lx", kept, (int)getpid(), (unsigned long)pthread_self()); int online = !strncmp(j->file, "http", 4), code = 0; Picture *p = calloc(1, sizeof *p); if (!p) return; p->name = strdup(j->body ? j->body : j->file);
-    if (!online || !png(p, NULL, 0, kept)) { char why[200] = ""; int ok = 1; if (online) { Gather g = {.to = fopen(raw, "we")}; ok = g.to && get(NULL, j->file, NULL, NULL, &g, &code, why, sizeof why); if (g.to) fclose(g.to); }
+    if (!online || !png(p, NULL, 0, kept)) { char why[200] = ""; int ok = 1; if (online) { Gather g = {.to = fopen(raw, "we")}; ok = g.to && get(NULL, j->file, NULL, NULL, 0, &g, &code, why, sizeof why); if (g.to) fclose(g.to); }
         if (ok && !(online && png(p, NULL, 0, raw))) { char made[840]; snprintf(made, sizeof made, "%s.png", raw); char *a[] = {"ffmpeg", "-loglevel", "quiet", "-nostdin", "-y", "-i", online ? raw : (char *)j->file, "-frames:v", "1", "-vf", "scale='min(1440,iw)':-1", "-f", "image2", "-c:v", "png", made, NULL}; int st; pid_t c = spawn(a, NULL, NULL, NULL); if (c > 0) waitpid(c, &st, 0); if (png(p, NULL, 0, made) && online) rename(made, kept); else unlink(made); if (online) unlink(raw); }
         else if (online) { if (ok) rename(raw, kept); else unlink(raw); } }
     post(picture_come, NULL, (Link *)p, 1, 0, NULL);
@@ -189,14 +210,14 @@ static Picture *picture_of(const char *name) {
     if (p && designing && p->state) { snprintf(at, sizeof at, "%s/%s", picture_folder, name); if (!stat(at, &st) && memcmp(&st.st_mtim, &p->at, sizeof p->at)) { unfit(p); if (p->state == 1) pictures_size -= (size_t)p->w * p->h * 4; free(p->px); p->px = NULL; p->state = -2; } }
     if (p && p->state == -1 && p->again > 0 && seconds() > p->again) p->state = -2, p->again = 0;
     if (p && p->state != -2) { p->used = frame_no; return p->state == 1 ? p : NULL; } if (!p) { spare_room(); p = calloc(1, sizeof *p); if (!p) return NULL; p->name = strdup(name); p->next = pictures; pictures = p; } p->used = frame_no; p->state = 0;
-    if (!online) { for (o = own_pictures; o && o->name && strcmp(o->name, name); o++); if (o && !o->name) o = NULL; int here_ = 0; if (o) here_ = png(p, o->data, o->size, NULL); else { if (*name == '/') snprintf(at, sizeof at, "%s", name); else if (designing) snprintf(at, sizeof at, "%s/%s", picture_folder, name); else snprintf(at, sizeof at, "%s", app_file(name)); if (!stat(at, &st)) p->at = st.st_mtim; else { fprintf(stderr, "there is no picture %s\n", name); p->state = -1; return NULL; } char sig[8] = ""; int fd = open(at, O_RDONLY | O_CLOEXEC); if (fd >= 0) { if (read(fd, sig, 8) < 0) {} close(fd); } if (memcmp(sig, "\211PNG", 4)) { queue_job(NULL, "", NULL, name, at, NULL); return NULL; } here_ = png(p, NULL, 0, at); }
+    if (!online) { for (o = own_pictures; o && o->name && strcmp(o->name, name); o++); if (o && !o->name) o = NULL; int here_ = 0; if (o) here_ = png(p, o->data, o->size, NULL); else { if (*name == '/') snprintf(at, sizeof at, "%s", name); else if (designing) snprintf(at, sizeof at, "%s/%s", picture_folder, name); else snprintf(at, sizeof at, "%s", app_file(name)); if (!stat(at, &st)) p->at = st.st_mtim; else { fprintf(stderr, "there is no picture %s\n", name); p->state = -1; return NULL; } char sig[8] = ""; int fd = open(at, O_RDONLY | O_CLOEXEC); if (fd >= 0) { if (read(fd, sig, 8) < 0) {} close(fd); } if (memcmp(sig, "\211PNG", 4)) { queue_job(NULL, "", NULL, name, at, NULL, 0); return NULL; } here_ = png(p, NULL, 0, at); }
         p->state = here_ ? 1 : -1; static unsigned made; p->made = ++made; if (here_) pictures_size += (size_t)p->w * p->h * 4; else fprintf(stderr, "%s cannot be shown\n", name); return here_ ? p : NULL; }
-    if (designing) { p->state = -1; return NULL; } queue_job(NULL, "", NULL, NULL, name, NULL); return NULL;
+    if (designing) { p->state = -1; return NULL; } queue_job(NULL, "", NULL, NULL, name, NULL, 0); return NULL;
 }
 void draw_tone(int t) { tone = t; }
 static uint32_t toned(uint32_t q) { if (!tone) return q; unsigned l = ((q >> 16 & 255) * 77 + (q >> 8 & 255) * 150 + (q & 255) * 29) >> 8; if (tone == 2) { l = 255 - l; } return (q & 0xff000000u) | l << 16 | l << 8 | l; }
 /* On the phone a picture is handed to the shell once, about as big as it is shown, and after that only named. */
-#define HANDED 192
+#define HANDED 191   /* the last one is a face, calls.h */
 static struct { unsigned made, used; int level, tone; size_t size; } handed[HANDED];
 static int hand_over(Picture *p, int level) {
     int best = 0; size_t all = 0; for (int i = 0; i < HANDED; i++) { if (handed[i].made == p->made && handed[i].level == level && handed[i].tone == tone) { handed[i].used = frame_no; return i; } if (handed[i].used < handed[best].used) best = i; all += handed[i].size; }

@@ -48,6 +48,8 @@ static int item_at(const Control *c, int x, int y) {
     if (c->kind == K_DRAWLIST) { row_heights((Control *)c); return c->rows_at && at < c->rows_at[c->count] ? row_under(c, at) : -1; }
     int i = (int)(at / ROW); return i < c->count ? i : -1;
 }
+/* The same for one with few rows, which stand at its lower edge. */
+static int row_here(const Control *c, int x, int y) { double over = (c->kind == K_DRAWLIST && c->stay) || c->kind == K_CHAT ? c->h - tall(c) : 0; return item_at(c, x, y - (int)(over > 0 ? over : 0)); }
 static double lyric_goal(const Control *c) { if (c->selected < 0) return 0; double y = 0; for (int i = 0; i < c->selected && i < c->count; i++) y += lyric(c, i); y -= c->h / 3.; double m = list_most(c); return y < 0 ? 0 : y > m ? m : y; }
 
 /* ---- keys ---- */
@@ -73,15 +75,20 @@ static void drag_to(Control *c, int x, int y, int first) {
 
 /* ---- the open drop-down, over everything ---- */
 static Control *open_choice; static double choice_scroll, choice_from; static int choice_y, choice_moved;
-static void choice_place(int *y, int *h) { int all = open_choice->count * ROW, most = H - 200; *h = all < most ? all : most; *y = (H - *h) / 2; }
+static void choice_shut(void) { Control *c = open_choice; open_choice = NULL; if (c) call(c->on_shut, c); }
+/* In what the keyboard leaves free. */
+static void choice_place(int *x, int *w, int *y, int *h) {
+    int left = (int)(cover[0] / Z), right = W - (int)(cover[1] / Z), high = H - (int)(cover[2] / Z), all = open_choice->count * ROW, most = high - 200; if (most < ROW) most = ROW;
+    *x = left + 55; *w = right - left - 110; *h = all < most ? all : most; *y = (high - *h) / 2; if (*y < 0) *y = 0;
+}
 static void choice_touch(int what, int x, int y) {
-    int top_, h; choice_place(&top_, &h); double most = open_choice->count * (double)ROW - h; hx = x; hy = y; dirty = 1;
+    int left_, w, top_, h; choice_place(&left_, &w, &top_, &h); double most = open_choice->count * (double)ROW - h; hx = x; hy = y; dirty = 1;
     if (what == 0) { choice_y = y; choice_from = choice_scroll; choice_moved = 0; } else if (what == 1) { if (abs(y - choice_y) > 18) choice_moved = 1; if (choice_moved) { choice_scroll = choice_from + choice_y - y; choice_scroll = choice_scroll < 0 ? 0 : choice_scroll > most ? most : choice_scroll; } }
-    else if (what == 3) choice_moved = 1; else if (!choice_moved) { Control *c = open_choice; int i = (int)((y - top_ + choice_scroll) / ROW), in = x >= 55 && x < W - 55 && y >= top_ && y < top_ + h; open_choice = NULL; if (in && i >= 0 && i < c->count) { int was = c->selected; c->selected = i; if (was != i) call(c->on_changed, c); } }
+    else if (what == 3) choice_moved = 1; else if (!choice_moved) { Control *c = open_choice; int i = (int)((y - top_ + choice_scroll) / ROW), in = x >= left_ && x < left_ + w && y >= top_ && y < top_ + h; open_choice = NULL; if (in && i >= 0 && i < c->count) { int was = c->selected; c->selected = i; if (was != i) call(c->on_changed, c); } call(c->on_shut, c); }
 }
 static void draw_choice(void) {
-    int y, h; choice_place(&y, &h); Control *c = open_choice; veil(); draw_box(53, y - 2, W - 106, h + 4, grey(58)); draw_box(55, y, W - 110, h, grey(20));
-    int ox0 = clip_x0, oy0 = clip_y0, ox1 = clip_x1, oy1 = clip_y1; clip_to(55, y, W - 110, h); for (int i = (int)choice_scroll / ROW; i < c->count; i++) { int ry = y + i * ROW - (int)choice_scroll; if (ry >= y + h) break; int lit = i == c->selected; if (lit) draw_box(55, ry, W - 110, ROW, grey(255)); words_cut(83, ry + 30, W - 180, 6, c->items[i], grey(lit ? 0 : 255)); } UNSEEN;
+    int x, w, y, h; choice_place(&x, &w, &y, &h); Control *c = open_choice; veil(); draw_box(x - 2, y - 2, w + 4, h + 4, grey(58)); draw_box(x, y, w, h, grey(20));
+    int ox0 = clip_x0, oy0 = clip_y0, ox1 = clip_x1, oy1 = clip_y1; clip_to(x, y, w, h); for (int i = (int)choice_scroll / ROW; i < c->count; i++) { int ry = y + i * ROW - (int)choice_scroll; if (ry >= y + h) break; int lit = i == c->selected; if (lit) draw_box(x, ry, w, ROW, grey(255)); words_cut(x + 28, ry + 30, w - 70, 6, c->items[i], grey(lit ? 0 : 255)); } UNSEEN;
 }
 
 /* ---- notices ---- */
@@ -187,19 +194,28 @@ static int draw_more(Control *c, int press, Colour ink, Colour dim) {
     }
     return 0;
 }
+/* What of it the finger is on: row or key. 0: nothing. */
+static int tapped_on(Control *c, int x, int y) {
+    switch (c->kind) {
+    case K_LIST: case K_RADIO: case K_GRID: case K_LYRICS: case K_DRAWLIST: case K_CHAT: { int i = row_here(c, x, y); if (i < 0) return 0; c->row = i; if (c->kind == K_DRAWLIST) { double over = c->stay ? c->h - tall(c) : 0; c->touch_x = x - c->x; c->touch_y = (int)(y - (over > 0 ? over : 0) - c->y + c->scroll - c->rows_at[i]); } return 1; }
+    case K_BARS: { int n = c->points < c->count ? c->points : c->count; if (!n) return 0; int i = (int)((x - c->x) * (double)n / (c->w + 18.)); c->row = i >= n ? n - 1 : i; return 1; }
+    case K_KEYPAD: { int i = pad_at(c, x, y); if (i < 0) return 0; c->key = c->pin && i == 9 ? 8 : c->pin && i == 11 ? 13 : pad_keys[i][0]; return 1; }
+    case K_MEDIA: c->key = "<p>"[third_at(c, x)]; return 1;
+    } return 1;
+}
 /* A tap that ended where it began. */
 static void tapped(Control *c, int x, int y) {
     switch (c->kind) {
     case K_SWITCH: case K_TOGGLE: case K_CHECK: c->checked = !c->checked; call(c->on_changed, c); break;
     case K_SEEK: call(c->on_changed, c); break;   /* when it is let go: going there takes a moment */
-    case K_TEXTBOX: focus_on(c); return;   /* its click is the enter key */
-    case K_LIST: case K_RADIO: case K_GRID: case K_LYRICS: case K_DRAWLIST: { double end = c->kind == K_DRAWLIST && c->stay && tall(c) < c->h ? c->h - tall(c) : 0; int i = item_at(c, x, y - (int)end); if (i >= 0) { if (c->kind == K_DRAWLIST) { c->touch_x = x - c->x; c->touch_y = (int)(y - end - c->y + c->scroll - c->rows_at[i]); c->row = i; } c->selected = i; call(c->on_changed, c); } break; }
+    case K_TEXTBOX: focus_on(c); caret_tap(c, x, y); return;   /* its click is the enter key */
+    case K_LIST: case K_RADIO: case K_GRID: case K_LYRICS: case K_DRAWLIST: case K_BARS: if (tapped_on(c, x, y)) { c->selected = c->row; call(c->on_changed, c); } break;
+    case K_CHAT: if (!tapped_on(c, x, y)) return; break;
     case K_TABS: if (c->count) { int i = (int)((x - c->x) * (long)c->count / (c->w + 8)); i = i < 0 ? 0 : i >= c->count ? c->count - 1 : i; if (i != c->selected) { c->selected = i; call(c->on_changed, c); } } break;
-    case K_BARS: { int n = c->points < c->count ? c->points : c->count; if (n) { int i = (int)((x - c->x) * (double)n / (c->w + 18.)); c->selected = i >= n ? n - 1 : i; call(c->on_changed, c); } break; }
-    case K_CHOICE: if (c->count) { open_choice = c; choice_scroll = 0; if (c->selected > 5) { int cy, ch; choice_place(&cy, &ch); double most = c->count * (double)ROW - ch; choice_scroll = fmin(most > 0 ? most : 0, (c->selected - 3.) * ROW); } } break;
+    case K_CHOICE: call(c->on_open, c); if (c->count && c->form == top()) { open_choice = c; choice_scroll = 0; if (c->selected > 5) { int cx, cw, cy, ch; choice_place(&cx, &cw, &cy, &ch); double most = c->count * (double)ROW - ch; choice_scroll = fmin(most > 0 ? most : 0, (c->selected - 3.) * ROW); } } break;
     case K_STEPPER: { int go = x < c->x + c->h ? -1 : x >= c->x + c->w - c->h ? 1 : 0, was = c->value; c->value += go * (c->step > 0 ? c->step : 1); if (c->value < c->min) c->value = c->min; if (c->value > c->max) c->value = c->max; if (c->value != was) call(c->on_changed, c); break; }
-    case K_KEYPAD: { int i = pad_at(c, x, y); if (i < 0) return; c->key = c->pin && i == 9 ? 8 : c->pin && i == 11 ? 13 : pad_keys[i][0]; break; }
-    case K_MEDIA: { int i = third_at(c, x); c->key = "<p>"[i]; if (i == 1) c->checked = !c->checked; break; }
+    case K_KEYPAD: if (!tapped_on(c, x, y)) return; break;
+    case K_MEDIA: tapped_on(c, x, y); if (c->key == 'p') c->checked = !c->checked; break;
     }
     if (c->on_click) call(c->on_click, c);
 }

@@ -40,16 +40,19 @@ void tile1_click(Control *sender)
 # TextBox
 kind: textbox
 
-A field to type into. **Changed** comes with every letter, **Click** when Enter is pressed.
+A field to type into. **Changed** comes with every letter, **HitEnter** when Enter is pressed. **GotFocus** and **LostFocus** say when the cursor comes and goes.
 
 ```c
-void textbox1_click(Control *sender)
+void textbox1_enter(Control *sender)
 {
 	if (!*sender->text) return;   /* nothing typed */
 	list_add(list1, "%s", sender->text);
 	set_text(sender, "%s", "");
 }
 ```
+
+- A tap puts the cursor where the finger is. A slow slide along the space bar moves it letter by letter.
+- The keyboard stays while other things are tapped, and after Enter. Its own key, the back swipe, Home and Bixby put it away; so does another form.
 
 > `atoi(textbox1->text)` makes a whole number of it, `atof()` one with a point.
 
@@ -102,6 +105,21 @@ for (int i = 1; i <= 20; i++) list_add(list1, "row %d", i);
 void list1_changed(Control *sender)
 {
 	toast("%s", list_text(sender, sender->selected));
+}
+```
+
+**LongPress** is for a row that is held, and **ReachedEnd** for a list that goes on for ever:
+
+```c
+void list1_hold(Control *sender)
+{
+	toast("held: %s", list_text(sender, sender->row));   /* row, not selected: nothing was chosen */
+}
+
+void list1_end(Control *sender)
+{
+	int have = sender->count;
+	for (int i = 1; i <= 20; i++) list_add(sender, "row %d", have + i);
 }
 ```
 
@@ -579,6 +597,51 @@ set_words(activity1, "[00:01.0]The first line\n[00:05.5]The second one");
 ```
 
 > It plays on while you are in other apps and while the phone is locked. Closing its card in Recents ends it, like any app.
+
+# CallActivity
+kind: call
+keys: telegram discord voip phone ring ringing answer decline hang up hold mute incoming callstate
+use: set_text(call1, "Ada");\nset_sub(call1, "voice call");\ncall1->value = CALL_INCOMING;   /* the phone rings */
+
+A call in your app gets what the phone's own calls have: the call screen, over the lock too, the ringing, the status bar, the pull-down panel and Recents. It is not seen on the form.
+
+The user can leave the call, use the phone, and come back to it.
+
+Your app does the talking, the phone does the showing. `value` is what the call is now: `CALL_INCOMING`, `CALL_CALLING`, `CALL_RINGING` (at the other end), `CALL_ACTIVE`, `CALL_HELD`, or `CALL_NONE`. You set it when the other side does something. When the user does something, the phone has set it already and **Changed** comes.
+
+```c
+void ada_calls(void)                       /* your server says so */
+{
+	set_text(call1, "Ada");
+	call1->value = CALL_INCOMING;
+}
+
+void call1_changed(Control *sender)        /* the user did something */
+{
+	if (sender->key == 'a') toast("answered: connect the sound");
+	if (sender->key == 'h' || sender->key == 'b') toast("send no sound now");
+	if (sender->value == CALL_NONE) toast("hung up: tell the other side");
+}
+
+void call1_click(Control *sender)
+{
+	if (sender->key == 'm') toast(sender->checked ? "microphone off" : "microphone on");
+}
+
+void ada_hangs_up(void) { call1->value = CALL_NONE; }
+```
+
+The keys in Changed: `'a'` answered, `'d'` declined, `'e'` ended, `'h'` put on hold, `'r'` resumed, `'b'` the phone is busy with another call. In Click: `'m'` mute, with `checked` 1 while the microphone is off, and the digits of the keypad.
+
+- To call somebody: `CALL_CALLING`, then `CALL_RINGING` when it rings there, then `CALL_ACTIVE` when they answer.
+- *Buttons* are the ones your app can do: `mute hold keypad`.
+- *Face* is a picture shown while it rings. Without one, the first letter is drawn.
+- Only one call has the phone. A real phone call goes first: yours is put on hold, and is there again afterwards, still on hold. If yours only rang, it is refused with `'b'`, and the user gets a missed call note.
+- When the other side gives up before anybody answered, the phone leaves a missed call note by itself.
+
+> When the user hangs up, stop the microphone in Changed, not later. An app that does not react within five seconds is closed, so that End is always the end.
+
+> The control shows the call, it carries no sound: the voices are what your app's own library does. Put the control on the first form, so that the call lives on when a page is closed.
 
 # MediaButtons
 kind: media

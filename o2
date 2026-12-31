@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""o2: the phone from this computer. It finds the way by itself: cable, Wi-Fi, Bluetooth.
+
+  o2 pair [NAME]              once, with the cable in: the phone asks you and shows a number, NAME is what it calls this computer
+  o2 unpair                   takes this computer off the phone's list
+  o2                          a shell on the phone        o2 root           the same as root
+  o2 run COMMAND...           one command                 o2 root COMMAND...
+  o2 push FILE... PLACE       files to the phone          o2 pull FILE... [PLACE]
+  o2 log [APP|shell|kernel]   what it says, as it happens
+  o2 shot [FILE.png]          a picture of its screen
+  o2 apps                     your own apps on it
+  o2 restart APP|shell|phone  the phone and the shell ask you first
+  o2 restart phone --now      when nothing else helps: past everything that hangs
+  o2 status                   which ways there are and how quick they are
+  o2 setup                    once on this computer: lets you use the cable's own line
+
+Add --over cable|wi-fi|bluetooth to choose the way. Everything is set up on the phone in Settings > Developer.
+"""
+import json, os, shlex, subprocess, sys, tempfile, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bridge
+
+RULE = '/etc/udev/rules.d/70-o2rca-bridge.rules'
+
+
+def tell(s):
+    print(s, file=sys.stderr, flush=True)
+
+
+def yes(question):
+    return sys.stdin.isatty() and input(question + ' [y/N] ').strip().lower() in ('y', 'yes')
+
+
+def far(ssh, command, **how):
+    return subprocess.run([*ssh, command], stdin=subprocess.DEVNULL, capture_output=True, text=True, **how)
+
+
+def session(ssh, words):
+    """A shell, or one command with this terminal behind it."""
+    term = ['-t'] if sys.stdin.isatty() and sys.stdout.isatty() else []
+    return subprocess.run([*ssh[:-1], *term, ssh[-1], *([' '.join(words)] if words else [])]).returncode
+
+
+def rooted(ssh):
+    r = bridge.as_root(ssh)
+    if subprocess.run([*r, 'true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        raise bridge.Away('Root is not allowed. The switch is on the phone: Settings > Developer > Root.')
+    return r
+
+
+def apps(ssh):
+    r = far(ssh, 'for d in ~/o2rca/apps/*/; do i=$(basename "$d"); [ -f "$d/tile" ] && echo "$i	$(sed -n "s/^name //p" "$d/tile")	$(systemctl is-active o2rca-app@"$i")"; done')
+    return [x.split('\t') for x in r.stdout.splitlines() if x.count('\t') == 2]
+
+
+def app_of(ssh, word):
+    all_ = apps(ssh)
+    for i, name, _ in all_:
+        if word.lower() in (i, name.lower()):
+            return i
+    raise bridge.Away(f'There is no app called {word}. ' + ('There are: ' + ', '.join(n for _, n, _ in all_) if all_ else 'There are none of your own.'))
+
+
+def log(ssh, words):
+    what = ' '.join(words) or 'shell'
+    unit = {'kernel': '-k', 'shell': '-u o2rca-shell', 'bridge': '-u o2rca-dev', 'all': ''}.get(what)
+    if unit is None:
+        unit = f'-u o2rca-app@{app_of(ssh, what)} -u o2rca-app-try'
+    try:
+        ssh = rooted(ssh)   # the whole log is root's to read
+    except bridge.Away:
+        tell('(Root is off in Settings > Developer: only what your own user may read.)')
+    return session(ssh, [f'exec journalctl -f -n 40 -o cat --no-hostname {unit}'])
+
+
+def shot(ssh, words):
+    to = Path(words[0] if words else time.strftime('phone-%H%M%S.png'))
+    r = subprocess.run([*ssh, 'S=/tmp/o2rca-shot; a=$(stat -c %.Y $S.ppm 2>/dev/null); touch $S-request; for i in $(seq 40); do sleep .1; b=$(stat -c %.Y $S.ppm 2>/dev/null); [ "$a" != "$b" ] && exec gzip -1c $S.ppm; done; rm -f $S-request; exit 9'], stdin=subprocess.DEVNULL, capture_output=True)
+    if r.returncode:
+        raise bridge.Away('The phone drew nothing new. Is its screen on?')
+    import gzip
+    p = subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'ppm_pipe', '-i', '-', str(to)], input=gzip.decompress(r.stdout))
+    print(to if not p.returncode else 'ffmpeg could not write it')
+    return p.returncode
+
+
+def restart(ssh, words):
+    now = '--now' in words
+    words = [w for w in words if w != '--now']
+    if not words:
+        raise bridge.Away('Restart what? An app, shell or phone.')
+    what = ' '.join(words)
+    if what == 'phone':
+        if not now and not yes('Restart the phone?'):
+            return 1
+        r = far(ssh, bridge.REMOTE + ' do restart' if now else 'sudo -n /usr/local/sbin/o2rca-deploy reboot')
+    elif what == 'shell':
+        if not now and not yes('Restart the shell? Open apps close.'):
+            return 1
+        r = far(ssh, 'sudo -n /usr/local/sbin/o2rca-deploy shell')
+    else:
+        r = far(rooted(ssh), f'systemctl restart o2rca-app@{app_of(ssh, what)}')
+    if r.returncode not in (0, 255):
+        tell(r.stderr.strip() or 'It did not work.')
+    return 0 if r.returncode in (0, 255) else 1
+
+
+def status():
+    good = 0
+    for name in dict.fromkeys(n for n, _ in bridge.ways()):
+        try:
+            t = time.monotonic()
+            ssh = bridge.connect(tell, name)
+            took = time.monotonic() - t
+            t = time.monotonic()
+            for _ in range(5):
+                far(ssh, 'true')
+            print(f'{name:14} connected in {took:.1f} s, a command takes {(time.monotonic() - t) * 200:.0f} ms')
+            good += 1
+        except bridge.Away as e:
+            print(f'{name:14} no   {str(e).partition(" (")[2].rstrip(")") if " (" in str(e) else ""}')
+    if not good:
+        try:
+            bridge.connect(tell)
+            print('Only the old ssh answers. Is Settings > Developer on?')
+        except bridge.Away as e:
+            print(e)
+    if (port := bridge.cable()) and not os.access(port, os.R_OK | os.W_OK):
+        print('The cable\'s own line is there, but this computer keeps it to itself: o2 setup')
+    return 0 if good else 1
+
+
+def pair(words):
+    if words:
+        bridge.state(called=' '.join(words))
+    if bridge.paired():
+        try:
+            bridge.connect(tell)
+            print(f'This computer is paired already, the phone calls it "{bridge.called()}". It is there over {bridge.state().get("last")}.' + (' For another name: o2 unpair first.' if words else ''))
+            return 0
+        except bridge.Away:
+            print('This computer was paired with a phone that is not there. Pairing again.')
+            bridge.state(known=False)
+    print('On the phone: Settings > Developer > Pair a computer. Connect it with the cable and keep it unlocked.')
+    ssh = None
+    for i in range(60):
+        try:
+            ssh = bridge.connect(tell)
+            break
+        except bridge.Away as e:
+            if 'let this computer in' in str(e) or i == 59:
+                raise
+            if not i:
+                tell(f'{e}\nWaiting…')
+            time.sleep(2)
+    if bridge.state().get('last') == 'old ssh':
+        print('The phone was reached with its old ssh, not paired. Is Settings > Developer > Let computers debug on?')
+        return 1
+    print(f'Paired. The phone calls this computer "{bridge.called()}". It may come over Wi-Fi or Bluetooth too, if you switch that on there.')
+    return 0
+
+
+def setup():
+    text = ('# The phone\'s debug line (O2RCA): for whoever sits at this computer, and not for ModemManager.\n'
+            'SUBSYSTEM=="tty", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", TAG+="uaccess", ENV{ID_MM_PORT_IGNORE}="1"\n')
+    if Path(RULE).exists() and Path(RULE).read_text() == text:
+        print('This computer is ready.')
+        return 0
+    with tempfile.NamedTemporaryFile('w', suffix='.rules') as f:
+        f.write(text)
+        f.flush()
+        print('This lets you use the phone\'s own line in the USB cable. It needs your password once.')
+        r = subprocess.run(['sudo', 'sh', '-c', f'install -m644 {shlex.quote(f.name)} {RULE} && udevadm control --reload && udevadm trigger --subsystem-match=tty'])
+    print('This computer is ready.' if not r.returncode else 'It was not set up.')
+    return r.returncode
+
+
+def main(a):
+    over = None
+    if '--over' in a[:-1]:
+        i = a.index('--over')
+        over = a[i + 1]
+        del a[i:i + 2]
+    word, rest = (a[0], a[1:]) if a else ('', [])
+    if word in ('-h', '--help', 'help'):
+        print(__doc__.strip())
+        return 0
+    if word == 'setup':
+        return setup()
+    if word == 'status':
+        return status()
+    if word == 'pair':
+        return pair(rest)
+    if word == 'unpair':
+        was = bridge.paired()
+        gone = bridge.unpair()
+        print('This computer is not paired any more.' if gone or not was else 'Forgotten here. The phone was not there: remove this computer on it, in Settings > Developer.')
+        return 0
+    if word not in ('', 'run', 'root', 'push', 'pull', 'log', 'shot', 'apps', 'restart'):
+        tell(f'o2 does not know "{word}".\n\n{__doc__.strip()}')
+        return 2
+    ssh = bridge.connect(tell, over)
+    if word in ('', 'run'):
+        return session(ssh, rest)
+    if word == 'root':
+        return session(rooted(ssh), rest)
+    if word in ('push', 'pull'):
+        if len(rest) < (2 if word == 'push' else 1):
+            raise bridge.Away(f'o2 {word} FILE... PLACE')
+        files, place = (rest[:-1], rest[-1]) if len(rest) > 1 else (rest, '.')
+        scp, there = ['scp', '-r', *ssh[1:-1]], ssh[-1] + ':'
+        return subprocess.run([*scp, *files, there + place] if word == 'push' else [*scp, *(there + f for f in files), place]).returncode
+    if word == 'log':
+        return log(ssh, rest)
+    if word == 'shot':
+        return shot(ssh, rest)
+    if word == 'restart':
+        return restart(ssh, rest)
+    for i, name, on in apps(ssh):
+        print(f'{name:24} {i:24} {"running" if on == "active" else ""}')
+    return 0
+
+
+try:
+    sys.exit(main(sys.argv[1:]))
+except bridge.Away as e:
+    tell(e)
+    sys.exit(1)
+except KeyboardInterrupt:
+    sys.exit(130)

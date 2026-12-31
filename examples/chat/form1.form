@@ -20,7 +20,7 @@ textbox secret
   at 55 760 970 110
   hint "password"
   password 1
-  click enter_click
+  enter enter_click
 
 button enter
   at 55 900 470 132

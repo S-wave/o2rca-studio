@@ -1,10 +1,11 @@
 # How O²RCA Studio works
 
-- `studio.py` the window. `project.py` forms as text, the glue around them, building.
+- `studio.py` the windows, one for each app (`Studio.bring` finds or makes it; `Shared` is what they have together: copied controls, the phone's screen, which apps come back at the next start). Test: `test/windows-test.py`. `project.py` forms as text, the glue around them, building.
 - `runtime/` what every app shares: `o2app.h` is all an app may use; `o2app.c` draws and turns touches into events.
 - `runtime/shell/` letters, emoji and icons, copied from the shell by `sync-shell.sh`. `fonts/` come with it.
 - An app is a folder in `~/o2rca-apps`: `app.o2app`, and a `.form` and a `.c` for each form. `build/` can be deleted.
 - `hints.py` what the code editor offers while you type (Tab puts it in). It knows the functions and fields from the tables "Every ..." in `help/5-book.md`: name, what it does, a line that uses it; `test/help-test.py` compiles those lines, `test/hints-test.py` types on a hidden desktop.
+- `editing.py` the rest of the code editor: `Bar` is Ctrl+F, `Everywhere` the tab Find, `Hands` what happens while typing (brackets, new lines), `Editing` a part of the Studio window with all the actions of the Edit menu. `names.py`, without a window: comments and texts, what is made where, locals, tidying. It reads by brackets and not by grammar, so it works in half-typed code; `test/names-test.py` runs it over all code in here, `test/editing-test.py` uses the editor with a real keyboard. `look.xml` the colours of the code.
 - `debugger.py` breakpoints: the talk with gdb (its MI writing) and the Debugger tab. The app holds itself at the start (`runtime/falls.h`, `hold_for_debugger`); on the phone it brings its own gdbserver behind `debug.sock` and gdb runs there over ssh. `test/debugger-test.py` here, `test/debugger-live.py` on the real phone (shows a small app there for a minute).
 - `help/*.md` the help: F1 in Studio (`helpwin.py`), the tips of the toolbox, and the one long document (`python3 helptext.py > help.html`, or *Everything on one page* in the help window); its chapters on C and on how it all works are `5-book.md`. `test/help-test.py` compiles every demo and sees that no control, property or function is missing.
 - Tests: `test/app-test.py` (no window), `test/hidden-desktop.sh python3 test/window-test.py` and `.../mouse-test.py` (never on the real screen).

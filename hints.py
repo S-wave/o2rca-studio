@@ -1,13 +1,13 @@
 """What the code editor offers while you type: functions with their arguments, what they do and a line that uses them, controls, fields, your own functions.
 Tab puts the chosen one in. Everything it knows comes from the tables "Every ..." in help/5-book.md, so a new function needs its line there and nothing here."""
-import re
+import functools, re
 import gi
 gi.require_version('Gdk', '4.0'), gi.require_version('Gtk', '4.0'), gi.require_version('GtkSource', '5')
 import cs, helptext as H, project as P, sharp
 from gi.repository import Gdk, GLib, Gtk, GtkSource, Pango
 
 FORM = {'name': ('what the form is called', 'toast("%s", form->name);'), 'title': ('its heading; change it with `set_title()`', 'toast("%s", form->title);'), 'w': ('1080', 'int wide = form->w;'), 'h': ('how high the form is', 'int high = form->h;'),
-        'tag': ('yours', 'form->tag = "red";'), 'controls': ('everything on it, one after another', 'form->controls[0]->visible = 0;'), 'count': ('how many controls there are', 'for (int i = 0; i < form->count; i++) form->controls[i]->shade = 200;')}
+        'fullscreen': ('1: no heading and no status bar', 'form->fullscreen = 1;'), 'orientation': ('how it is held: PORTRAIT, LANDSCAPE, PORTRAIT_REVERSED, LANDSCAPE_REVERSED; 0 is any', 'form->orientation = LANDSCAPE;'), 'autorotate': ('0: it never turns by itself', 'form->autorotate = 0;'), 'keep_open': ('1 in the Back event: the form stays', 'form->keep_open = 1;'), 'tag': ('yours', 'form->tag = "red";'), 'controls': ('everything on it, one after another', 'form->controls[0]->visible = 0;'), 'count': ('how many controls there are', 'for (int i = 0; i < form->count; i++) form->controls[i]->shade = 200;')}
 PLACE = {'lat': ('latitude, in degrees', 'double lat = p->lat;'), 'lon': ('longitude, in degrees', 'double lon = p->lon;'), 'height': ('metres above the sea', 'toast("%.0f m", p->height);'), 'accuracy': ('how sure, in metres', 'if (p->accuracy < 20) toast("good");'),
          'speed': ('metres a second; times 3.6 is km/h', 'toast("%.0f km/h", p->speed * 3.6);'), 'course': ('where to, in degrees; -1 not known', 'toast("%.0f", p->course);'), 'sure': ('0: no position yet', 'if (!p->sure) return;'),
          'satellites': ('how many it hears', 'toast("%d", p->satellites);'), 'refused': ('1: the user said no', 'if (p->refused) toast("no GPS");')}
@@ -155,7 +155,7 @@ class Sharp(Known):
     DICT = {'Count': ('how many', None), 'Add': ('one more', 'key, value'), 'ContainsKey': ('whether it is in there', 'key'), 'TryGetValue': ('gets it, if it is there', 'key, out var value'), 'Remove': ('takes it out', 'key'), 'Clear': ('takes all out', ''), 'Keys': ('all the keys', None), 'Values': ('all the values', None)}
     LINQ = {'Where': ('only those that fit', 'x => x > 3'), 'Select': ('something out of each', 'x => x.Name'), 'OrderBy': ('in order, by this', 'x => x.Name'), 'OrderByDescending': ('the biggest first', 'x => x.Name'), 'ThenBy': ('and where that is equal, by this', 'x => x.Name'), 'GroupBy': ('those with the same together: g.Key, g.Count()', 'x => x.Name'),
             'First': ('the first one that fits; throws when there is none', 'x => x > 3'), 'FirstOrDefault': ('the same, null or 0 when there is none', 'x => x > 3'), 'Last': ('the last one', ''), 'Any': ('whether one fits', 'x => x > 3'), 'All': ('whether all fit', 'x => x > 3'), 'Sum': ('all together', 'x => x.Price'), 'Average': ('in the middle', 'x => x.Price'), 'Min': ('the smallest', 'x => x.Price'), 'Max': ('the biggest', 'x => x.Price'), 'MinBy': ('the one with the smallest', 'x => x.Price'), 'MaxBy': ('the one with the biggest', 'x => x.Price'),
-            'Take': ('the first ones', 'how many'), 'Skip': ('all but the first ones', 'how many'), 'Distinct': ('each only once', ''), 'Concat': ('both, one after the other', 'list'), 'ToList': ('a List of it', ''), 'ToDictionary': ('found by a key', 'x => x.Name'), 'Zip': ('two lists side by side', 'list, (a, b) => a + b')}
+            'Take': ('the first ones', 'how many'), 'Skip': ('all but the first ones', 'how many'), 'Distinct': ('each only once', ''), 'Concat': ('both, one after the other', 'list'), 'ToList': ('a List of it', ''), 'ToDictionary': ('found by a key', 'x => x.Name'), 'Zip': ('two lists side by side', 'list, (a, b) => a + b'), 'SelectMany': ('all of them in one row', 'x => x.Songs'), 'ToArray': ('an array of it', ''), 'Reverse': ('from the back', ''), 'Chunk': ('packets of so many', 'how many'), 'Contains': ('whether it is in there', 'item'), 'Aggregate': ('one out of all, step by step', '(a, b) => a + b'), 'TakeWhile': ('as long as they fit', 'x => x > 3'), 'ToHashSet': ('each once, quick to look up', '')}
     MORE = {'AddRange': ('all of another list', 'list'), 'Find': ('the first one that fits, or null', 'x => x > 3'), 'FindIndex': ('where it is; -1: nowhere', 'x => x > 3'), 'RemoveAll': ('takes all out that fit', 'x => x > 3'), 'ForEach': ('does this with each', 'x => Console.WriteLine(x)')}
     STACK = {'Push': ('one more on top', 'item'), 'Pop': ('takes the top one', ''), 'Peek': ('looks at the next one', ''), 'Count': ('how many', None), 'Clear': ('takes all out', '')}
     QUEUE = {'Enqueue': ('one more at the end', 'item'), 'Dequeue': ('takes the first one', ''), 'Peek': ('looks at the next one', ''), 'Count': ('how many', None), 'Clear': ('takes all out', '')}
@@ -163,9 +163,13 @@ class Sharp(Known):
     ERROR = {'Message': ('what went wrong', None), 'InnerException': ('what it came from', None)}
     DATE = {'Year': ('', None), 'Month': ('', None), 'Day': ('', None), 'Hour': ('', None), 'Minute': ('', None), 'Second': ('', None), 'DayOfWeek': ('DayOfWeek.Monday ...', None), 'AddDays': ('later by so many', 'days'), 'AddHours': ('later by so many', 'hours'), 'AddMinutes': ('later by so many', 'minutes'), 'AddSeconds': ('later by so many', 'seconds')}
     SPAN = {n: ('all of it, in these', None) for n in ('TotalSeconds', 'TotalMinutes', 'TotalHours', 'TotalDays')}
-    STATIC = {'Task': {'Delay': ('await it: goes on after so many ms, and the app stays alive', 'ms'), 'WhenAll': ('await it: when all of them are done', 'a, b'), 'Yield': ('await it: lets the screen have a turn', '')}, 'TimeSpan': {n: ('', 'how many') for n in ('FromSeconds', 'FromMinutes', 'FromHours', 'FromDays', 'FromMilliseconds')}, 'Math': {**{n: ('', 'a, b' if n in ('Pow', 'Atan2', 'Min', 'Max') else 'x') for n in cs.Unit.MATH}, 'PI': ('3.14159...', None)}, 'Console': {'WriteLine': ('goes to Output in Studio', 'text'), 'Write': ('the same, without a new line', 'text')}, 'DateTime': {'Now': ('the time right now', None), 'Today': ('today, 0:00', None)},
+    STATIC = {'HttpMethod': {n: ('', None) for n in ('Get', 'Post', 'Put', 'Patch', 'Delete', 'Head', 'Options')}, 'Encoding': {'UTF8': ('every text here is that', None)}, 'Environment': {'NewLine': ('a new line', None), 'GetEnvironmentVariable': ('null when there is none', 'name')}, 'Task': {'Delay': ('await it: goes on after so many ms, and the app stays alive', 'ms'), 'WhenAll': ('await it: when all of them are done', 'a, b'), 'Yield': ('await it: lets the screen have a turn', ''), 'Run': ('await it: long work beside the window', '() => Count()'), 'WhenAny': ('await it: the first one that is done', 'a, b'), 'CompletedTask': ('done already', None), 'FromResult': ('done already, with this', 'value')}, 'Thread': {'Sleep': ('only inside Task.Run; elsewhere await Task.Delay', 'ms')}, 'Stopwatch': {'StartNew': ('how long something takes: .ElapsedMilliseconds', '')}, 'Enumerable': {'Range': ('numbers in a row', 'from, how many'), 'Repeat': ('the same again and again', 'what, how often')}, 'HttpCompletionOption': {'ResponseHeadersRead': ('do not wait for the whole answer: it comes piece by piece', None), 'ResponseContentRead': ('wait for all of it', None)}, 'CancellationToken': {'None': ('nobody calls it off', None)}, 'TimeSpan': {n: ('', 'how many') for n in ('FromSeconds', 'FromMinutes', 'FromHours', 'FromDays', 'FromMilliseconds')}, 'Math': {**{n: ('', 'a, b' if n in ('Pow', 'Atan2', 'Min', 'Max') else 'x') for n in cs.Unit.MATH}, 'PI': ('3.14159...', None)}, 'Console': {'WriteLine': ('goes to Output in Studio', 'text'), 'Write': ('the same, without a new line', 'text')}, 'DateTime': {'Now': ('the time right now', None), 'Today': ('today, 0:00', None)},
               'Mood': {f.title(): ("one of Orcinus' moods", None) for f in P.FACES}, 'string': {'Join': ('puts a list together', 'between, list'), 'IsNullOrEmpty': ('nothing in it', 'text')}, 'int': {'Parse': ('makes a number of a text', 'text'), 'TryParse': ('the same, and says whether it worked', 'text, out int n')}, 'double': {'Parse': ('makes a number of a text', 'text'), 'TryParse': ('the same, and says whether it worked', 'text, out double d')}}
-    WORDS = {'if': 'only when it is so', 'else': 'otherwise', 'for': 'again and again, counting', 'foreach': 'once for each: foreach (var x in list)', 'while': 'as long as it is so', 'return': 'ends the method, with its answer', 'switch': 'one of many cases', 'break': 'out of the loop or switch', 'continue': 'the next round', 'new': 'makes one', 'null': 'nothing', 'true': 'yes', 'false': 'no', 'class': 'a thing of your own', 'enum': 'a few names for numbers', 'const': 'never changes',
+    SAYS = {'SendAsync': 'await it: sends the request, and brings the answer', 'GetAsync': 'await it: asks for an address, and brings the answer', 'GetStringAsync': 'await it: the text at an address; throws when there is none', 'PostAsync': 'await it: sends something there, and brings the answer', 'Timeout': 'how long it may take: TimeSpan.FromSeconds(30)', 'DefaultRequestHeaders': 'what goes with every request',
+            'BaseAddress': 'new Uri("https://.../"): what every address starts with', 'IsSuccessStatusCode': 'whether it worked: 200 to 299', 'StatusCode': '(int) makes the number of it', 'ReadAsStringAsync': 'await it: the text that came', 'EnsureSuccessStatusCode': 'throws when it did not work', 'Authorization': 'new AuthenticationHeaderValue("Bearer", key)', 'TryAddWithoutValidation': 'one more header',
+            'Append': 'puts it at the end', 'AppendLine': 'puts it at the end, and a new line', 'Insert': 'puts it in between', 'Dispose': 'closes it; using does it by itself', 'Task': 'what the others await', 'SetResult': 'now it is done, and this came out', 'SetException': 'now it is done, and it went wrong', 'Cancel': 'calls it off', 'CancelAfter': 'calls it off after so many ms', 'Token': 'what the others look at: give it to them', 'IsCancellationRequested': 'whether it was called off', 'ThrowIfCancellationRequested': 'throws when it was called off', 'ReadLineAsync': 'await it: the next line, null at the end', 'ReadToEndAsync': 'await it: all the rest', 'ReadAsStreamAsync': 'await it: what comes piece by piece', 'Headers': 'what is said about it', 'EndOfStream': 'whether there is nothing more', 'WaitAsync': 'await it: when it is your turn', 'Release': 'lets the next one in'}
+    WORDS = {'yield': 'yield return x: one more for the foreach outside', 'struct': 'a few values together; b = a makes a copy', 'lock': 'lock (door) { }: only one at a time', 'goto': 'goes on at name:', 'from': 'from x in list where ... orderby ... select ...', 'CancellationTokenSource': 'calls long work off: new CancellationTokenSource()', 'StreamReader': 'reads a file or an answer line by line', 'StreamWriter': 'writes a file: using var f = new StreamWriter(path)', 'Stopwatch': 'how long something takes', 'Thread': 'Thread.Sleep; Task.Run is easier', 'long': 'a big whole number', 'float': 'a small number with a point', 'using': 'using (var x = ...) { }: at the end x is closed, whatever happens', 'StringBuilder': 'a long text, put together piece by piece', 'HttpClient': 'the internet, as in .NET: await client.GetStringAsync("https://...")', 'HttpRequestMessage': 'new HttpRequestMessage(HttpMethod.Post, "https://...")', 'HttpResponseMessage': 'what came back', 'StringContent': 'new StringContent(json, Encoding.UTF8, "application/json")', 'IDisposable': 'what using can close: void Dispose()',
+             'if': 'only when it is so', 'else': 'otherwise', 'for': 'again and again, counting', 'foreach': 'once for each: foreach (var x in list)', 'while': 'as long as it is so', 'return': 'ends the method, with its answer', 'switch': 'one of many cases', 'break': 'out of the loop or switch', 'continue': 'the next round', 'new': 'makes one', 'null': 'nothing', 'true': 'yes', 'false': 'no', 'class': 'a thing of your own', 'enum': 'a few names for numbers', 'const': 'never changes',
              'string': 'a text', 'int': 'a whole number', 'double': 'a number with a point', 'bool': 'true or false', 'char': 'one letter', 'var': 'the type of what comes after =', 'void': 'gives nothing back', 'List<>': 'many of one type', 'Dictionary<>': 'finds a value by its key', 'Mood': "how Orcinus feels", 'Math': 'Math.Sqrt, Math.Max ...', 'Console': 'Console.WriteLine goes to Output', 'DateTime': 'DateTime.Now', 'Random': 'new Random().Next(1, 7)',
              'try': 'if something in here goes wrong, catch gets it', 'catch': 'catch (Exception e): e.Message says what', 'finally': 'in any case, at the end', 'throw': 'throw new Exception("...")', 'async': 'a method that can await', 'await': 'waits, and the app stays alive', 'Task': 'what an async method gives back', 'interface': 'what a class has to have', 'abstract': 'the classes made from it write it', 'virtual': 'classes made from it may write it anew', 'override': 'writes it anew', 'base': 'the class this one is made from',
              'is': 'if (x is Song s)', 'as': 'null when it is something else', 'event': 'others can += their methods', 'delegate': 'a kind of method', 'Action': 'a => that gives nothing back', 'Func<>': 'a => ; the last type is what it gives back', 'static': 'belongs to the class, not to one of it', 'extern': 'static extern int f(int a); your own C', 'Exception': 'what is thrown and caught', 'Stack<>': 'last in, first out', 'Queue<>': 'first in, first out', 'HashSet<>': 'each only once', 'byte': '0 to 255', 'TimeSpan': 'how long', 'ref': 'the method may change it', 'params': 'as many as you like'}
@@ -192,15 +196,20 @@ class Sharp(Known):
             if takes[:1] != ['Control'] or c in ('set_text', 'set_sub', 'set_picture', 'set_face', 'list_add', 'list_clear', 'list_text') or c not in Known.functions:
                 continue
             first = c.split('_')[0]
-            fits = first == cs.PREFIX.get(kind, 0) or c == 'chart_clear' and kind == 'bars' or kind == 'activity' and c in ('set_buttons', 'set_mark', 'mark_of', 'set_album', 'set_words') or c == 'set_count' and kind == 'drawlist' or c == 'scroll_to' and kind in ('list', 'drawlist', 'lyrics', 'chat', 'log')
+            fits = first == cs.PREFIX.get(kind, 0) or c == 'chart_clear' and kind == 'bars' or kind == 'activity' and c in ('set_buttons', 'set_mark', 'mark_of', 'set_album', 'set_words') or kind == 'call' and c == 'set_buttons' or c == 'set_count' and kind == 'drawlist' or c == 'scroll_to' and kind in ('list', 'drawlist', 'lyrics', 'chat', 'log')
             if fits:
                 m = sharp.pascal(c.removeprefix(first + '_') if first in cs.PREFIX.values() else c)
                 out[m] = Hint(m, Known.functions[c].says, '', ', '.join(Known.functions[c].args.replace('...', 'text').split(', ')[1:]))
         for e in P.KINDS[kind][3]:
             out[P.EVENTS[e]] = Hint(P.EVENTS[e], H.WHEN_HERE.get((kind, e), H.WHEN[e]) + ': += a method of yours')
         for f, says in ({'TouchX': 'where the finger is', 'TouchY': 'where the finger is', 'TouchDown': 'a finger is on it', 'Row': 'the row to draw', 'Key': 'which key'}).items():
-            if kind in ('canvas', 'drawlist') and f != 'Key' or kind in ('keypad', 'media', 'activity') and f == 'Key':
+            if f == 'Row' and kind in ('list', 'grid', 'lyrics', 'chat', 'bars'):
+                out[f] = Hint(f, 'the row held or tapped; in Scrolled the first one seen')
+            if kind in ('canvas', 'drawlist') and f != 'Key' or kind in ('keypad', 'media', 'activity', 'call') and f == 'Key':
                 out[f] = Hint(f, says)
+        if kind == 'call':
+            out['State'] = Hint('State', 'what it is now: CallState.Incoming, Calling, Ringing, Active, Held or None')
+            out['Muted'] = Hint('Muted', 'the microphone is off')
         return [*out.values(), Hint('X', 'from the left'), Hint('Y', 'from the top'), Hint('Width', 'how wide'), Hint('Height', 'how high'), Hint('Name', 'its name'), Hint('Tag', 'yours: put anything there')]
 
     def classes(self, text):
@@ -221,13 +230,40 @@ class Sharp(Known):
         out, left = {}, [t.split('<')[0]]
         while left and len(out) < 200:
             n = left.pop(0)
-            if n in cl:
+            if n not in cl and n in (ours := self.ours()):
+                out |= {k: h for k, h in ours[n][0].items() if k not in out}
+                left += ours[n][1]
+            elif n in cl:
                 for h in self.members(cl.pop(n)):
                     out.setdefault(h.name if hasattr(h, 'name') else h[0], h)
                 left += self.bases.get(n, [])
             elif n.endswith('Exception'):
                 out |= {k: Hint(k, says, '', args) for k, (says, args) in self.ERROR.items()}
         return list(out.values())
+
+    @staticmethod
+    @functools.lru_cache(None)
+    def ours():
+        """What the classes in own.cs have, HttpClient for one: name -> (its hints, what it is made from)."""
+        def said(t):
+            return t if isinstance(t, str) else said(t[1]) + '[]' if t[0] == 'arr' else said(t[1]) + '?' if t[0] == 'opt' else f'({", ".join(map(said, t[2:]))})' if t[0] == 'tup' else f'{t[1]}<{", ".join(map(said, t[2:]))}>' if t[0] == 'gen' else {'list': 'List', 'dict': 'Dictionary'}.get(t[0], t[0]) + f'<{", ".join(map(said, t[1:]))}>'
+        out = {}
+        for m in cs.own():
+            if m[0] == 'class' and not m[2].endswith('Exception'):
+                have = out[m[2]] = {}, [b if isinstance(b, str) else b[1] for b in m[3]]
+                for k in m[4]:
+                    if k[0] not in ('field', 'func', 'prop') or k[2][:3] == 'op_':
+                        continue
+                    static, words = (k[4], k[5]) if k[0] == 'field' else (k[6], k[7])
+                    if static or not ('public' in words or 'abstract' in words) or 'makes' in words:
+                        continue
+                    for n, t, args in [(n, k[2], None) for n, _ in k[3]] if k[0] == 'field' else [(k[2], k[3], ', '.join(p[0] for p in k[4]) if k[0] == 'func' else None)]:
+                        have[0].setdefault(n, Hint(n, Sharp.SAYS.get(n, said(t)), '', args))
+        return out
+
+    def brings(self, call):
+        """What comes out of await x.SendAsync(...)."""
+        return next((f[3][2] for m in cs.own() if m[0] == 'class' and not m[6] for f in m[4] if f[0] == 'func' and f[2] == call and f[3][0] == 'gen' and isinstance(f[3][2], str)), '')
 
     def members(self, body):
         flat, deep = '', 0
@@ -244,7 +280,9 @@ class Sharp(Known):
         if not m:
             return ''
         t = m[-1][1] + m[-1][2]
-        return n[1] if t == 'var' and (n := re.match(r'\s*=\s*new\s+([\w<>, ]+)', text[m[-1].end():])) else t
+        if t == 'var' and (n := re.match(r'\s*=\s*await\s+[\w.]+\.(\w+)\(', text[m[-1].end():])):
+            return self.brings(n[1]) or t
+        return n[1] if t == 'var' and (n := re.match(r'\s*=\s*new\s+(?:\w+\.)*([\w<>, ]+)', text[m[-1].end():])) else t
 
     def at(self, before, after='', all=False):
         line = before[before.rfind('\n') + 1:]
@@ -265,7 +303,7 @@ class Sharp(Known):
             elif fs and fs[-1][1] == who and fs[-1][0] in controls:
                 of = self.of_control(controls[fs[-1][0]][0])
             elif who in mine:
-                of = [Hint('Show', 'on top of this one; the back arrow returns', '', ''), Hint('Close', 'back to the form before', '', ''), Hint('Title', 'its heading')] + [Hint(c['name'], P.KINDS[c['kind']][0]) for c in mine[who].controls]
+                of = [Hint('Show', 'on top of this one; the back arrow returns', '', ''), Hint('Close', 'back to the form before', '', ''), Hint('Title', 'its heading'), Hint('Fullscreen', 'no heading and no status bar'), Hint('Orientation', 'how it is held: = Orientation.L, .P, .LR or .PR; .Auto is any'), Hint('Autorotate', 'false: it never turns by itself'), Hint('KeepOpen', 'true in the Back event: the form stays')] + [Hint(P.EVENTS[e], H.WHEN[e] + ': += a method of yours') for e in P.FORM_EVENTS] + [Hint(c['name'], P.KINDS[c['kind']][0]) for c in mine[who].controls]
             elif who == 'Items':
                 of = [Hint('Add', 'one more row at the end', '', 'text'), Hint('Clear', 'takes all rows out', '', ''), Hint('Count', 'how many rows')]
             elif who in ('Text', 'SmallText', 'Title', 'Says'):
@@ -277,7 +315,7 @@ class Sharp(Known):
                 row = re.search(rf'\b{who}\[[^]]*\]\.\w*$', line)
                 if row:
                     t = m2[1] if (m2 := re.match(r'List<(.*)>$', t)) else t.removesuffix('[]')
-                of = hs(self.TEXT) if t == 'string' else hs(self.LIST | self.MORE | self.LINQ) if t.startswith('List<') else hs(self.DICT) if t.startswith('Dictionary<') else hs({'Length': ('how many', None)} | self.LINQ) if t.endswith('[]') else self.all_of(t, cl) if t.split('<')[0] in cl else hs(self.STACK) if t.startswith('Stack<') else hs(self.QUEUE) if t.startswith('Queue<') else hs(self.SET) if t.startswith('HashSet<') else hs(self.ERROR) if t.endswith('Exception') else hs(self.DATE) if t == 'DateTime' else hs(self.SPAN) if t == 'TimeSpan' else hs({'Next': ('a whole number, the second one is never reached', 'from, to'), 'NextDouble': ('0 to 1', '')}) if t == 'Random' else []
+                of = hs(self.TEXT) if t == 'string' else hs(self.LIST | self.MORE | self.LINQ) if t.startswith('List<') else hs(self.DICT) if t.startswith('Dictionary<') else hs({'Length': ('how many', None)} | self.LINQ) if t.endswith('[]') else self.all_of(t, cl) if t.split('<')[0] in cl else hs(self.STACK) if t.startswith('Stack<') else hs(self.QUEUE) if t.startswith('Queue<') else hs(self.SET) if t.startswith('HashSet<') else hs(self.ERROR) if t.endswith('Exception') else hs(self.DATE) if t == 'DateTime' else hs(self.SPAN) if t == 'TimeSpan' else hs({'Next': ('a whole number, the second one is never reached', 'from, to'), 'NextDouble': ('0 to 1', '')}) if t == 'Random' else self.all_of(t, cl) if t.split('<')[0] in self.ours() else []
             return len(word), self.best(word, [*of, *([Hint('ToString', 'a text of it', '', '')] if of else [])], True)
         word = re.search(r'\w*$', line)[0]
         if word[:1].isdigit() or len(word) < 2 and not all:

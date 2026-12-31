@@ -8,7 +8,7 @@ textbox search
   hint "search free music"
   icon globe
   anchor left,top,right
-  click search_click
+  enter search_click
 
 label note
   at 55 460 970 46

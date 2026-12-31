@@ -69,7 +69,7 @@ pr.code_path('form2').write_text('#include "form2.h"\nvoid button1_click(Control
 prog, errs, said = pr.build(); ok('builds with no word from the compiler', prog and not errs and not said.strip()); print(said[:1500])
 a = App(prog); a.listen(.4); a.tap(200, 440); a.tap(200, 440); a.send('down 200 440', 'move 200 900', 'up 200 900')
 a.tap(900, 690); a.send('down 100 830', 'move 540 830', 'up 540 830'); a.tap(500, 950); ok('asks for the keyboard', 'keyboard 1' in a.heard); a.send('text hé', 'text y', 'press backspace')
-a.tap(300, 1040 + 104 * 3 + 30); ok('keyboard goes', a.heard.rstrip().count('keyboard 0') == 1); a.tap(255, 1630); a.picture('form1.png')
+a.tap(300, 1040 + 104 * 3 + 30); ok('the keyboard stays when something else is tapped', a.heard.count('keyboard 0') == 0); a.tap(255, 1630); a.picture('form1.png')
 a.send('size 1200 2400'); one = a.picture('big.png'); ok('grows with the screen', len(one) == 1200 * 2400 * 4); a.send(f'size {P.WIDE} {P.HIGH}')
 a.send('size 1440 2882 1333'); two = a.picture('sharp.png'); ok('sharper on a sharper screen', len(two) == 1440 * 2882 * 4); a.send('down 1200 920', 'up 1200 920'); a.send('down 1200 920', 'up 1200 920'); a.send(f'size {P.WIDE} {P.HIGH} 1000')
 a.tap(700, 1600); a.picture('form2.png'); a.tap(200, 440); a.picture('box.png'); a.tap(200, 440 + 0); a.tap(120, 220); a.tap(80, 160); a.tap(200, 440); a.send('down 540 1100', 'move 540 900', 'up 540 900'); out = a.end().splitlines()

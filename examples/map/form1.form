@@ -15,7 +15,7 @@ textbox search
   hint "search a place"
   icon globe
   anchor left,top,right
-  click search_click
+  enter search_click
 
 list places
   at 55 250 970 624

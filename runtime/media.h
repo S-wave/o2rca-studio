@@ -33,13 +33,13 @@ static void med_file(const char *what, const void *b, size_t n) {   /* a message
     struct cmsghdr *e = CMSG_FIRSTHDR(&q); e->cmsg_level = SOL_SOCKET; e->cmsg_type = SCM_RIGHTS; e->cmsg_len = CMSG_LEN(sizeof fd); memcpy(CMSG_DATA(e), &fd, sizeof fd); if (k == n && sendmsg(out_fd, &q, MSG_NOSIGNAL) < 0) {} close(fd);
 }
 #define COVER 800
-static void med_cover(const Picture *p) {   /* its middle, square: every dot the mean of what lies under it */
+static void med_cover(const Picture *p, const char *what) {   /* its middle, square: every dot the mean of what lies under it */
     int s = p->w < p->h ? p->w : p->h, x0 = (p->w - s) / 2, y0 = (p->h - s) / 2; uint8_t *b = malloc(COVER * COVER * 4), *o = b; if (!b) return; double k = (double)s / COVER, r = fmax(k, 1) / 2;
     for (int j = 0; j < COVER; j++) for (int i = 0; i < COVER; i++, o += 4) { double cx = (i + .5) * k, cy = (j + .5) * k, all = 0, q[3] = {0};
         for (int y = (int)floor(cy - r); y < cy + r; y++) for (int x = (int)floor(cx - r); x < cx + r; x++) { double wx = fmin(x + 1, cx + r) - fmax(x, cx - r), wy = fmin(y + 1, cy + r) - fmax(y, cy - r); if (wx <= 0 || wy <= 0) continue; int u = x < 0 ? 0 : x >= s ? s - 1 : x, v = y < 0 ? 0 : y >= s ? s - 1 : y;
             uint32_t c = p->px[(size_t)(y0 + v) * p->w + x0 + u]; double t = wx * wy, a = t * (c >> 24) / 255; q[0] += (c >> 16 & 255) * a; q[1] += (c >> 8 & 255) * a; q[2] += (c & 255) * a; all += t; }
         for (int n = 0; n < 3; n++) o[n] = (uint8_t)(all > 0 ? q[n] / all + .5 : 0); o[3] = 255; }
-    med_file("media cover", b, COVER * COVER * 4); free(b);
+    med_file(what, b, COVER * COVER * 4); free(b);
 }
 static void med_forget(void) { free(med.song); free(med.buttons); free(med.cover); med.song = med.buttons = med.cover = NULL; med.owned = med.looked = 0; med.length = -1; }
 static void med_off(void) { if (med.owned) say("media off\n"); med_forget(); }
@@ -60,7 +60,7 @@ static double med_tick(double now, double next) {
     snprintf(s, sizeof s, "%d\t%s\t%s\t%s", pic != NULL, t, a, m);
     if (!med.song || strcmp(s, med.song) || (pic ? !med.cover || strcmp(pic, med.cover) : med.cover != NULL)) { free(med.song); med.song = strdup(s); free(med.cover); med.cover = pic ? strdup(pic) : NULL; med.cover_due = pic != NULL; med.words_due = med.words_due || med.words; say("media song %.2f %s\n", length, s); med.length = length; }
     if (fabs(length - med.length) > .3) { med.length = length; say("media length %.2f\n", length); }
-    if (phone && med.cover_due && pic) { int was = tone; tone = 0; const Picture *p = picture_of(pic); tone = was; if (p) { med_cover(p); med.cover_due = 0; } }
+    if (phone && med.cover_due && pic) { int was = tone; tone = 0; const Picture *p = picture_of(pic); tone = was; if (p) { med_cover(p, "media cover"); med.cover_due = 0; } }
     if (phone && med.words_due) { char q[40]; snprintf(q, sizeof q, "media words %zu", med.words ? strlen(med.words) : 0); med_file(q, med.words ? med.words : "", med.words ? strlen(med.words) : 0); med.words_due = 0; }
     if (!med.playing) return next; if (med.looked && follow) { say("media level %d\n", snd.loud); return fmin(next, now + .05); } return fmin(next, now + 1);
 }

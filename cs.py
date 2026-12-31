@@ -15,13 +15,14 @@ class Bad(Exception):
 
 # ---- words
 WORD = re.compile(r'''(?P<skip>\s+|//[^\n]*|/\*.*?\*/|\#[^\n]*)|(?P<str>@"(?:[^"]|"")*"|"(?:[^"\\\n]|\\.)*")|(?P<char>'(?:[^'\\\n]|\\u[0-9a-fA-F]{4}|\\.)')
-|(?P<num>0[xX][0-9a-fA-F_]+[lL]?|(?:\d[\d_]*)?\.?\d[\d_]*(?:[eE][+-]?\d+)?[fFdDmMlL]?)|(?P<id>@?[^\W\d]\w*)|(?P<op>\?\?=|<<=|=>|\?\?|\?\.|&&|\|\||\+\+|--|[-+*/%&|^=!<>]=|<<|[-+*/%&|^~!<>=?:;,.(){}\[\]])''', re.S | re.X)
+|(?P<num>0[xX][0-9a-fA-F_]+(?:[uU][lL]?|[lL][uU]?)?|0[bB][01_]+(?:[uU][lL]?|[lL][uU]?)?|(?:\d[\d_]*)?\.?\d[\d_]*(?:[eE][+-]?\d+)?(?:[uU][lL]?|[lL][uU]?|[fFdDmM])?)|(?P<id>@?[^\W\d]\w*)|(?P<op>\?\?=|<<=|=>|\?\?|\?\.|&&|\|\||\+\+|--|[-+*/%&|^=!<>]=|<<|[-+*/%&|^~!<>=?:;,.(){}\[\]])''', re.S | re.X)
 KEY = set('''if else while do for foreach in switch case default break continue return new null true false this class enum struct static public private protected internal readonly const
 partial void var using namespace out ref try catch finally throw interface abstract virtual override async await delegate event base is as goto lock yield sealed extern params'''.split())
-NOT_YET = {'goto': 'goto', 'lock': 'lock', 'yield': 'yield'}
-WORDS = 'public private protected internal readonly partial sealed override virtual abstract static const async event extern new'.split()
-BASIC = {'int': 'int', 'long': 'long', 'double': 'double', 'float': 'double', 'decimal': 'double', 'bool': 'bool', 'string': 'string', 'String': 'string', 'char': 'char', 'byte': 'byte', 'void': 'void', 'object': 'object', 'Object': 'object'}
-SMALL = 'sbyte short ushort uint ulong'.split()
+QUERY = {'where', 'select', 'from', 'let', 'orderby', 'join', 'on', 'equals', 'by', 'into', 'group', 'ascending', 'descending'}   # what goes on in from x in list ...
+WORDS = 'public private protected internal readonly partial sealed override virtual abstract static const async event extern new volatile unsafe'.split()
+BASIC = {**{n: n for n in 'int long double float bool string char byte sbyte short ushort uint ulong void object'.split()}, 'decimal': 'double', 'String': 'string', 'Object': 'object', 'nint': 'long', 'nuint': 'ulong', 'Int32': 'int', 'Int64': 'long', 'Int16': 'short',
+         'UInt32': 'uint', 'UInt64': 'ulong', 'UInt16': 'ushort', 'Byte': 'byte', 'SByte': 'sbyte', 'Double': 'double', 'Single': 'float', 'Decimal': 'double', 'Boolean': 'bool', 'Char': 'char'}
+OPERATORS = {'+': 'plus', '-': 'minus', '*': 'times', '/': 'by', '%': 'rest', '&': 'and', '|': 'or', '^': 'xor', '<<': 'left', '>>': 'right', '==': 'same', '!=': 'other', '<': 'less', '>': 'more', '<=': 'most', '>=': 'least', '!': 'not', '~': 'flip', '++': 'up', '--': 'down'}
 OWN = {'List', 'Dictionary', 'Func', 'Action', 'Predicate', 'Comparison', 'EventHandler', 'Task', 'IEnumerable', 'IList', 'ICollection', 'IReadOnlyList', 'IReadOnlyCollection', 'KeyValuePair', 'Nullable', 'DateTime', 'TimeSpan', 'Random', 'Mood', 'Control', 'Form', 'Link', 'Place'}
 
 
@@ -94,24 +95,101 @@ def split(text):
     return out
 
 
-ESC = {'n': '\n', 't': '\t', 'r': '\r', '0': '\0', '"': '"', "'": "'", '\\': '\\', 'a': '\a', 'b': '\b'}
+ESC = {'n': '\n', 't': '\t', 'r': '\r', '0': '\0', '"': '"', "'": "'", '\\': '\\', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v'}
 
 
 def unescape(s):
-    return re.sub(r'\\(u[0-9a-fA-F]{4}|.)', lambda m: chr(int(m[1][1:], 16)) if len(m[1]) == 5 else ESC.get(m[1], m[1]), s, flags=re.S)
+    return re.sub(r'\\(u[0-9a-fA-F]{4}|.)', lambda m: chr(int(m[1][1:], 16)) if len(m[1]) == 5 else ESC.get(m[1], m[1]), s, flags=re.S).encode('utf-16', 'surrogatepass').decode('utf-16', 'surrogatepass')   # two halves of an emoji are one letter
 
 
 def c_text(s):
-    return '"' + ''.join('\\' + c if c in '"\\' else '\\n' if c == '\n' else f'\\{ord(c):03o}' if ord(c) < 32 else c for c in s).replace('??', '?\\?') + '"'
+    return '"' + ''.join('\\' + c if c in '"\\' else '\\n' if c == '\n' else f'\\{ord(c):03o}' if ord(c) < 32 else ''.join(f'\\{b:03o}' for b in c.encode('utf-8', 'surrogatepass')) if '\ud800' <= c < '\ue000' else c for c in s).replace('??', '?\\?') + '"'
 
 
 DECLARES = r'\b(?:class|enum|struct|interface)\s+(\w+)|\bdelegate\s+[^;(]*?(\w+)\s*(?:<[^>]*>)?\('
 
 
+# Where things live in .NET. Here they need no such address: System.Text.StringBuilder is StringBuilder.
+PLACES = {'System' + x for x in ' .Collections .Collections.Generic .Diagnostics .Drawing .Globalization .IO .Linq .Net .Net.Http .Net.Http.Headers .Text .Threading .Threading.Tasks .Windows .Windows.Forms'.split(' ')}
+
+
 # ---- the tree: ('what', (line, column), ...)
+def holds(e, *kinds):
+    """Whether this is written in it, but not in a method or a => of its own."""
+    if isinstance(e, tuple) and e and isinstance(e[0], str):
+        if e[0] in kinds:
+            return True
+        if e[0] in ('arrow', 'inside', 'go', 'rows'):
+            return False
+    return isinstance(e, (tuple, list)) and any(holds(x, *kinds) for x in e)
+
+
+def said_in(e):
+    """The names used in it."""
+    if isinstance(e, tuple) and len(e) == 3 and e[0] == 'name' and isinstance(e[1], tuple):
+        yield e[2]
+    elif isinstance(e, (tuple, list)):
+        for x in e:
+            yield from said_in(x)
+
+
 class Reader:
-    def __init__(self, text, classes=()):
+    def __init__(self, text, classes=(), other=None):
         self.t, self.i, self.known = split(text), 0, set(classes) | OWN | {m[1] for m in re.finditer(DECLARES, text)}
+        self.other, self.statics = other.other if other else {}, []   # using X = ...;  using static ...;
+        if not other:
+            self.usings()
+        self.known |= {n for n, what in self.other.items() if isinstance(what, list)}
+        self.t = self.short(self.t)
+
+    def usings(self):
+        """The lines at the top. using System; needs nothing. using Row = List<string>; gives something a second name."""
+        t, i, keep = self.t, 0, []
+        while True:
+            all_ = t[i][:2] == ('id', 'global') and t[i + 1][1] == 'using'
+            if t[i + all_][:2] == ('key', 'using') and t[i + all_ + 1][1] != '(':
+                i += 1 + all_
+                j = i
+                while t[j][1] != ';' or t[j][0] != 'op':
+                    if t[j][0] not in ('id', 'op') and t[j][1] != 'static' or t[j][0] == 'op' and t[j][1] not in '.=<>,[]?' or t[j][0] == t[j - 1][0] == 'id':
+                        before = t[j - 1]
+                        raise Bad((before[2][0], before[2][1] + len(before[1])), '; is missing')
+                    j += 1
+                if t[i][1] == 'static':
+                    self.statics.append((t[j - 1][1], t[i][2]))
+                elif t[i + 1][1] == '=':
+                    what = ''.join(x[1] for x in t[i + 2:j])
+                    self.other[t[i][1]] = what if what in PLACES else self.short(t[i + 2:j] + [t[-1]])[:-1]
+                i = j + 1
+            elif t[i][:2] == ('key', 'namespace'):
+                while t[i][1] not in (';', '{') and t[i][0] != 'end':
+                    keep.append(t[i])
+                    i += 1
+                keep.append(t[i])
+                i += t[i][0] != 'end'
+            else:
+                break
+        self.t = keep + t[i:]
+
+    def short(self, t):
+        """Takes System.Net.Http. and the like away from in front of a name, and puts in what a second name stands for."""
+        i, out = 0, []
+        while i < len(t):
+            k, v, at = t[i]
+            what = None if k != 'id' or out and out[-1][:2] in (('op', '.'), ('op', '?.')) else 'System' if v == 'System' else self.other.get(v)
+            if isinstance(what, str) and t[i + 1][:2] == ('op', '.'):
+                while t[i + 1][:2] == ('op', '.') and t[i + 2][0] == 'id':
+                    i += 2
+                    what += '.' + t[i][1]
+                    if what not in PLACES:
+                        break
+            elif isinstance(what, list):
+                out += [(a, b, at) for a, b, _ in what]
+                i += 1
+                continue
+            out.append(t[i])
+            i += 1
+        return out
 
     kind = property(lambda s: s.t[s.i][0])
     v = property(lambda s: s.t[s.i][1])
@@ -146,16 +224,23 @@ class Reader:
         if self.kind == 'key' and self.v in ('void', 'var'):
             self.i += 1
             return self.t[self.i - 1][1]
-        if self.is_('('):
-            raise Bad(at, 'values in pairs, (int, string): not in Studio\'s C# yet. A small class does it')
-        n = self.name()
-        while self.is_('.') and self.peek()[0] == 'id':   # System.Random, Orcinus.Mood
-            self.i += 1
+        if self.take('('):   # (int, string name)
+            names, ts = [], []
+            while not self.take(')'):
+                if ts:
+                    self.need(',')
+                ts.append(self.type())
+                names.append(self.name() if self.kind == 'id' else None)
+            if len(ts) < 2:
+                raise Bad(at, 'values that belong together are at least two: (int, string)')
+            n, t = '', ('tup', tuple(names), *ts)
+        else:
             n = self.name()
-        if n in SMALL:
-            raise Bad(at, f'{n} is not there: use int, long, byte or double')
-        t = BASIC.get(n, n)
-        if self.is_('<'):
+            while self.is_('.') and self.peek()[0] == 'id':   # System.Random, Orcinus.Mood
+                self.i += 1
+                n = self.name()
+            t = BASIC.get(n, n)
+        if n and self.is_('<'):
             self.i += 1
             args = [self.type()]
             while self.take(','):
@@ -197,7 +282,7 @@ class Reader:
         """Whether 'Type name' stands here."""
         i = self.i
         try:
-            if self.kind != 'id' and not self.is_('var', 'void'):
+            if self.kind != 'id' and not self.is_('var', 'void', '('):
                 return False
             self.type()
             return self.kind == 'id' and self.peek()[1] in ('=', ';', ',', 'in', ')', '(')
@@ -208,11 +293,6 @@ class Reader:
 
     def file(self):
         out = []
-        while self.take('using'):
-            while not self.take(';'):
-                self.i += 1
-                if self.kind == 'end':
-                    raise Bad(self.at, '; is missing')
         while self.kind != 'end':
             if self.take('namespace'):
                 self.type()
@@ -224,12 +304,107 @@ class Reader:
                 out.append(self.member())
         return out
 
+    asking = 0
+
+    def whole(self, at, b, run=False):
+        """The body of an async method, or one with yield in it: it runs on a stack of its own."""
+        if holds(b, 'yield'):
+            return 'block', at, [('rows', at, b, bool(run))], b[3]
+        return ('block', at, [('go', at, b)], b[3]) if run else b
+
+    def query(self):
+        """from x in list where ... select ...: the same as list.Where(x => ...).Select(x => ...)"""
+        self.asking += 1
+        names, q, lone, begun = [], None, True, self.at
+
+        def given(ns, e, at, more=None):   # (x) => e, or with several names: q => { var x = q.Item1; ... return e; }
+            used, arrow, before = set(said_in(e)), [], []
+            for ns in (ns, more) if more else (ns,):
+                if len(ns) == 1:
+                    arrow.append(ns[0])
+                    continue
+                self.number = getattr(self, 'number', 0) + 1
+                arrow.append(f'cs_q{self.number}')
+                before += [('local', at, 'var', [(n, ('dot', at, ('name', at, arrow[-1]), f'Item{k + 1}'), at)]) for k, n in enumerate(ns) if n in used]
+            return 'arrow', at, arrow, ('block', at, [*before, ('short', at, e)], at), [None] * len(arrow)
+
+        def together(ns, at):
+            return ('name', at, ns[0]) if len(ns) == 1 else ('tuple', at, [(n, ('name', at, n)) for n in ns])
+
+        def do(what, at, *args):
+            return 'call', at, ('dot', at, q, what), list(args), []
+
+        def one(at):   # x in list, or Song x in list
+            t = self.type() if self.peek()[1] != 'in' else None
+            n = self.name()
+            if n in names:
+                raise Bad(at, f'{n} is there already in this from')
+            self.need('in')
+            e = self.expr()
+            return n, ('call', at, ('dot', at, e, 'Cast'), [], [t]) if t else e
+        while True:
+            at = self.at
+            if self.take_id('from'):
+                n, e = one(at)
+                if q is None:
+                    names, q = [n], e
+                else:
+                    lone, all_ = False, [*names, n]
+                    q, names = do('SelectMany', at, given(names, e, at), given(names, together(all_, at), at, [n])), all_
+            elif self.take_id('where'):
+                q, lone = do('Where', at, given(names, self.expr(), at)), False
+            elif self.take_id('let'):
+                n = self.name()
+                self.need('=')
+                e, lone = self.expr(), False
+                q = do('Select', at, given(names, ('tuple', at, [*((x, ('name', at, x)) for x in names), (n, e)]), at))
+                names = [*names, n]
+            elif self.take_id('orderby'):
+                word, lone = 'OrderBy', False
+                while True:
+                    e, down = self.expr(), self.take_id('descending')
+                    if not down:
+                        self.take_id('ascending')
+                    q = do(word + 'Descending' * bool(down), at, given(names, e, at))
+                    word = 'ThenBy'
+                    if not self.take(','):
+                        break
+            elif self.take_id('join'):
+                n, e = one(at)
+                if not self.take_id('on'):
+                    raise Bad(self.at, 'here belongs on ... equals ...')
+                a = self.expr()
+                if not self.take_id('equals'):
+                    raise Bad(self.at, 'here belongs equals ...')
+                b, lone, word, m = self.expr(), False, 'Join', n
+                if self.take_id('into'):
+                    word, n = 'GroupJoin', self.name()
+                q, names = do(word, at, e, given(names, a, at), given([m], b, at), given(names, together([*names, n], at), at, [n])), [*names, n]
+            elif (which := self.take_id('select')) or self.take_id('group'):
+                e = self.expr()
+                if which:
+                    if lone or e != ('name', e[1], names[0]) or len(names) > 1:
+                        q = do('Select', at, given(names, e, at))
+                else:
+                    if not self.take_id('by'):
+                        raise Bad(self.at, 'here belongs by ...')
+                    k = self.expr()
+                    q = do('GroupBy', at, given(names, k, at), *([given(names, e, at)] if len(names) > 1 or e != ('name', e[1], names[0]) else []))
+                if not self.take_id('into'):
+                    self.asking -= 1
+                    return q
+                names, lone = [self.name()], False
+            else:
+                raise Bad(self.at if self.kind != 'end' else begun, 'from x in ... ends with select ... or group ... by ...')
+
     def member(self, inside='', face=False):
         while self.is_('['):   # [DllImport("...")] and the like
             while not self.take(']'):
                 self.i += 1
                 if self.kind == 'end':
                     raise Bad(self.at, '] is missing')
+        if self.is_('using'):
+            raise Bad(self.at, 'using ...; belongs at the very top, before everything else')
         words = set()
         while self.is_(*WORDS):
             words.add(self.v)
@@ -237,8 +412,6 @@ class Reader:
         at, static = self.at, bool(words & {'static', 'const'})
         if face:
             words.add('abstract')
-        if self.kind == 'key' and self.v in NOT_YET:
-            raise Bad(at, f'{NOT_YET[self.v]}: not in Studio\'s C# yet')
         if self.take('enum'):
             n, vs, last = self.name(), [], -1
             self.need('{')
@@ -268,13 +441,18 @@ class Reader:
                     over.append(self.type())
             self.where()
             self.need('{')
-            ms = []
+            ms = [('func', at, 'GetEnumerator', ('gen', 'IEnumerator', o[2]), [], None, False, set(), [], None) for o in over if o[:2] == ('gen', 'IEnumerable') and kind == 'interface']
             while not self.take('}'):
                 if self.kind == 'end':
                     raise Bad(at, f'{kind} {n} has no closing }}')
                 ms.append(self.member(n, kind == 'interface'))
             self.take(';')
             return 'class', at, n, over, ms, words | {kind}, tps
+        if self.kind == 'id' and self.v in ('implicit', 'explicit') and self.peek()[1] == 'operator':
+            which = self.name()
+            self.i += 1
+            t = self.type()
+            return 'func', at, f'op_{which}{at[0]}_{at[1]}', t, self.params(), self.body(), static, words, [], None
         if inside and self.v == inside and self.peek()[1] == '(':
             self.i += 1
             p, first = self.params(), None
@@ -285,64 +463,108 @@ class Reader:
                 first = who, self.args(), at
             return 'func', at, inside, 'void', p, self.body(), False, words | {'makes'}, [], first
         t = self.type()
+        if self.kind == 'id' and self.v == 'operator' and self.peek()[1] in OPERATORS:   # public static Point operator +(Point a, Point b)
+            self.i += 1
+            op = self.take(*OPERATORS)
+            if op == '>' and self.is_('>'):
+                self.i, op = self.i + 1, '>>'
+            if not static or not inside:
+                raise Bad(at, 'an operator belongs into a class or a struct, as public static')
+            p = self.params()
+            if len(p) not in ((1,) if op in ('!', '~', '++', '--') else (1, 2) if op in '+-' else (2,)):
+                raise Bad(at, f'operator {op} takes {"one" if op in ("!", "~", "++", "--") else "two"}')
+            return 'func', at, f'op_{OPERATORS[op]}{len(p)}', t, p, self.body(), static, words, [], None
+        if self.is_('this') and self.peek()[1] == '[':   # public int this[int i] { get ... set ... }
+            self.i += 1
+            p = self.params('[', ']')
+            if not p:
+                raise Bad(at, 'what goes into the [ ]? As in this[int i]')
+            if self.take('=>'):
+                e = self.expr()
+                self.need(';')
+                return 'index', at, 'this', t, p, ('block', at, [('return', at, e)], self.at), None, static, words
+            get, put, auto = self.parts(at, 'this[ ]', t)
+            if auto and 'abstract' not in words:
+                raise Bad(at, 'this[ ] needs its own { } behind get and set')
+            return 'index', at, 'this', t, p, get if get is not True else None, put if put is not True else None, static, words | ({'got'} if get else set()) | ({'put'} if put else set())
         n = self.name()
+        while self.is_('.') and self.peek()[0] == 'id' or n == 'IEnumerable' and self.is_('<'):   # void IDisposable.Dispose()
+            if self.is_('<'):
+                self.more_types()
+                self.need('.')
+            else:
+                self.i += 1
+            n = self.name()
+        if t == 'IEnumerator':   # IEnumerator IEnumerable.GetEnumerator(): the one from before List<T>, nobody asks for it
+            self.params(), self.body()
+            return 'field', at, 'int', [], static, words
         tps = self.more_types()
         if self.is_('('):
             p = self.params()
             self.where()
             if words & {'abstract', 'extern'} and self.take(';'):
                 return 'func', at, n, t, p, None, static, words, tps, None
-            b = self.body()
-            if 'async' in words:
-                b = 'block', at, [('go', at, b)], b[3]
-            return 'func', at, n, t, p, b, static, words, tps, None
+            return 'func', at, n, t, p, self.whole(at, self.body(), 'async' in words), static, words, tps, None
         if self.take('=>'):
             e = self.expr()
             self.need(';')
             return 'prop', at, n, t, ('block', at, [('return', at, e)], self.at), None, static, words, None
-        if self.take('{'):
-            parts, auto = {}, True
-            while not self.take('}'):
-                while self.take(*WORDS):
-                    pass
-                which = next((w for w in ('get', 'set', 'init') if self.take_id(w)), None)
-                if not which:
-                    raise Bad(self.at, 'here belongs { get; set; }')
-                if self.take(';'):
-                    parts['set' if which == 'init' else which] = True
-                elif self.take('=>'):
-                    b_at, e, auto = self.at, self.expr(), False
-                    self.need(';')
-                    parts['set' if which == 'init' else which] = 'block', b_at, [('return' if which == 'get' else 'do_', b_at, e)], b_at
-                else:
-                    parts['set' if which == 'init' else which], auto = self.block(), False
+        if self.is_('{'):
+            get, put, auto = self.parts(at, n, t)
             init = None
             if auto and self.take('='):
                 init = self.expr_or_array()
                 self.need(';')
             if auto and not words & {'virtual', 'override', 'abstract'}:
                 return 'field', at, t, [(n, init)], static, words | {'auto'}
-            if not auto and True in parts.values():
-                raise Bad(at, f'{n}: either both, get and set, have their own {{ }}, or none')
-            return 'prop', at, n, t, parts.get('get'), parts.get('set'), static, words, init
+            return 'prop', at, n, t, get, put, static, words, init
         more, first = [], self.expr_or_array() if self.take('=') else None
         while self.take(','):
             more.append((self.name(), self.expr_or_array() if self.take('=') else None))
         self.need(';')
         return 'field', at, t, [(n, first), *more], static, words
 
+    def parts(self, at, n, t):
+        """{ get; set; }: the two as blocks, or as True, and whether both are left to Studio."""
+        self.need('{')
+        parts, auto = {}, True
+        while not self.take('}'):
+            while self.take(*WORDS):
+                pass
+            which = next((w for w in ('get', 'set', 'init') if self.take_id(w)), None)
+            if not which:
+                raise Bad(self.at, 'here belongs { get; set; }')
+            if self.take(';'):
+                parts['set' if which == 'init' else which] = True
+            elif self.take('=>'):
+                b_at, e, auto = self.at, self.expr(), False
+                self.need(';')
+                parts['set' if which == 'init' else which] = 'block', b_at, [('return' if which == 'get' else 'do_', b_at, e)], b_at
+            else:
+                b, auto = self.block(), False
+                parts['set' if which == 'init' else which] = self.whole(b[1], b) if which == 'get' else b
+        if not auto and True in parts.values():
+            raise Bad(at, f'{n}: either both, get and set, have their own {{ }}, or none')
+        return parts.get('get'), parts.get('set'), auto
+
     def take_id(self, n):
         if self.kind == 'id' and self.v == n:
             self.i += 1
             return True
 
-    def params(self):
+    def params(self, start='(', end=')'):
         out = []
-        self.need('(')
-        while not self.take(')'):
+        self.need(start)
+        while not self.take(end):
             if out:
                 self.need(',')
-            how = self.take('out', 'ref', 'this', 'params') or ''
+            while self.is_('['):   # [EnumeratorCancellation] and the like
+                while not self.take(']'):
+                    self.i += 1
+                    if self.kind == 'end':
+                        raise Bad(self.at, '] is missing')
+            how = self.take('out', 'ref', 'this', 'params', 'in') or ''
+            how = '' if how == 'in' else how
             at, t = self.at, self.type()
             out.append((self.name(), t, self.expr() if self.take('=') else None, at, how))
         return out
@@ -364,16 +586,64 @@ class Reader:
             out.append(self.statement())
         end = self.at
         self.i += 1
-        return 'block', at, out, end
+        return 'block', at, self.until_end(out, end), end
+
+    def until_end(self, ss, end):
+        """using var x = ...; without { }: what comes after it, up to the }, is what it is for."""
+        for k in reversed(range(len(ss))):
+            if ss[k][0] == 'using':
+                _, at, l, later = ss[k]
+                ss = ss[:k] + self.used(at, l, later, ss[k + 1:], end)[2]
+        return ss
+
+    def goes(self, s):
+        """Whether a case ends here, so that it does not run into the next one."""
+        return s[0] in ('break', 'return', 'continue', 'throws', 'goto') or s[:1] + s[2:] == ('yield', None) or s[0] == 'block' and bool(s[2]) and self.goes(s[2][-1]) or s[0] == 'lock' and self.goes(s[3]) or s[0] == 'try' and self.goes(s[2]) and all(self.goes(c[3]) for c in s[3])
+
+    def used(self, at, l, later, body, end):
+        """using is try and finally: at the end of the { }, however it is left, comes Dispose()."""
+        b = 'block', at, body, end
+        for n, e, a in reversed(l[3]):
+            if not e:
+                raise Bad(a, f'using {n} needs a value: using (var {n} = ...)')
+            b = 'block', at, [('local', at, l[2], [(n, e, a)]), ('try', at, b, [], ('block', at, [('free', a, ('name', a, n), later)], at))], end
+        return b
 
     def statement(self):
         at = self.at
-        if self.kind == 'key' and self.v in NOT_YET:
-            raise Bad(at, f'{NOT_YET[self.v]}: not in Studio\'s C# yet')
         if self.is_('{'):
+            return self.block()
+        if self.v == 'yield' and self.peek()[1] in ('return', 'break'):
+            self.i += 2
+            e = self.expr() if self.t[self.i - 1][1] == 'return' else None
+            self.need(';')
+            return 'yield', at, e
+        if self.v == 'lock' and self.peek()[1] == '(':
+            self.i += 2
+            e = self.expr()
+            self.need(')')
+            return 'lock', at, e, self.statement()
+        if self.v == 'goto' and self.kind in ('key', 'id'):   # goto end; goto case 3; goto default;
+            self.i += 1
+            to = (None, self.expr()) if self.take('case') else (None, None) if self.take('default') else (self.name(), None)
+            self.need(';')
+            return 'goto', at, *to
+        if self.kind == 'id' and self.peek()[:2] == ('op', ':'):
+            n = self.name()
+            self.i += 1
+            return 'label', at, n
+        if self.kind == 'id' and self.v in ('checked', 'unchecked') and self.peek()[1] == '{':
+            if self.name() == 'checked':
+                raise Bad(at, 'checked: too big numbers start again from the other end here, nothing is thrown')
             return self.block()
         if self.take(';'):
             return 'block', at, [], at
+        if self.is_('var') and self.peek()[1] == '(' or self.is_('(') and self.behind() == '=':   # var (a, b) = ...;   (a, b) = (b, a);
+            to = self.targets(bool(self.take('var')))
+            self.need('=')
+            e = self.expr()
+            self.need(';')
+            return 'apart', at, to, e
         if self.take('if', 'while'):
             word = self.t[self.i - 1][1]
             self.need('(')
@@ -396,13 +666,21 @@ class Reader:
             s = None if self.is_(')') else self.several()
             self.need(')')
             return 'for', at, a, e, s, self.statement()
-        if self.take('foreach'):
+        if self.is_('foreach') or self.is_('await') and self.peek()[1] == 'foreach':
+            later = bool(self.take('await'))
+            self.i += 1
             self.need('(')
-            t, n = self.type(), self.name()
+            if self.is_('var') and self.peek()[1] == '(' or self.is_('(') and self.behind() == 'in':   # foreach (var (key, value) in ages)
+                t, n, to = 'var', f'cs_each{self.i}', self.targets(bool(self.take('var')))
+            else:
+                t, n, to = self.type(), self.name(), None
             self.need('in')
             e = self.expr()
             self.need(')')
-            return 'foreach', at, t, n, e, self.statement()
+            b = self.statement()
+            if to:
+                b = 'block', at, [('apart', at, to, ('name', at, n)), *(b[2] if b[0] == 'block' else [b])], b[3] if b[0] == 'block' else at
+            return 'foreach', at, t, n, e, b, later
         if self.take('switch'):
             self.need('(')
             e = self.expr()
@@ -418,9 +696,9 @@ class Reader:
                 b = []
                 while not self.is_('case', 'default', '}'):
                     b.append(self.statement())
-                if not b or b[-1][0] not in ('break', 'return', 'continue', 'throws') and not (b[-1][0] == 'block' and b[-1][2] and b[-1][2][-1][0] in ('break', 'return', 'continue', 'throws')):
+                if not b or not self.goes(b[-1]):
                     raise Bad(self.at, 'break; is missing before this')
-                parts.append((labels, b))
+                parts.append((labels, self.until_end(b, self.at)))
             return 'switch', at, e, parts
         if self.take('break', 'continue'):
             self.need(';')
@@ -448,8 +726,19 @@ class Reader:
             if not takes and not last:
                 raise Bad(at, 'after try { } comes catch or finally')
             return 'try', at, b, takes, last
-        if self.is_('using'):
-            raise Bad(at, 'using inside a method: not in Studio\'s C# yet. try { } finally { } does the same')
+        if self.is_('using') or self.is_('await') and self.peek()[1] == 'using':
+            later = bool(self.take('await'))
+            self.i += 1
+            if self.take('('):
+                l = self.local() if self.declares() else ('local', at, 'var', [(f'cs_use{self.i}', self.expr(), at)])
+                self.need(')')
+                b = self.statement()
+                return self.used(at, l, later, [b], b[3] if b[0] == 'block' else at)
+            if not self.declares():
+                raise Bad(self.at, 'here belongs using (...) { } or using var x = ...;')
+            l = self.local()
+            self.need(';')
+            return 'using', at, l, later
         self.take('const')
         run = self.take('async') if self.is_('async') and self.peek()[0] in ('id', 'key') and self.peek()[1] != 'delegate' else None
         if self.declares():   # a method inside a method
@@ -457,14 +746,57 @@ class Reader:
             tps = self.more_types() if self.is_('<') else []
             if self.is_('('):
                 p = self.params()
-                b = self.body()
-                return 'inside', at, n, t, p, ('block', at, [('go', at, b)], b[3]) if run else b
+                return 'inside', at, n, t, p, self.whole(at, self.body(), run)
             self.i = i
         s = self.local() if self.declares() else ('do_', at, self.expr())
         if s[0] == 'do_' and s[2][0] == 'throw':
             s = 'throws', at, s[2]
         self.need(';')
         return s
+
+    def behind(self):
+        """What comes after the ( ) that starts here."""
+        j, deep = self.i, 0
+        while self.t[j][0] != 'end':
+            if self.t[j][0] == 'op':
+                deep += (self.t[j][1] == '(') - (self.t[j][1] == ')')
+            if not deep:
+                break
+            j += 1
+        return self.t[min(j + 1, len(self.t) - 1)][1]
+
+    def targets(self, new):
+        """Where the parts go: (int a, var b, _, some.Place). new: var stands before it, so all of them are new."""
+        out = []
+        self.need('(')
+        while not self.take(')'):
+            if out:
+                self.need(',')
+            at = self.at
+            if self.is_('('):
+                out.append(('many', at, self.targets(new)))
+            elif self.kind == 'id' and self.v == '_' and self.peek()[1] in (',', ')'):
+                self.i += 1
+                out.append(('skip', at))
+            elif new:
+                out.append(('new', at, 'var', self.name()))
+            elif self.is_('var') or self.names_next():
+                t = self.type()
+                out.append(('new', at, t, self.name()))
+            else:
+                out.append(('old', at, self.expr()))
+        return out
+
+    def names_next(self):
+        """Whether 'Type name' comes here, inside of ( )."""
+        i = self.i
+        try:
+            self.type()
+            return self.kind == 'id' and self.peek()[1] in (',', ')')
+        except Bad:
+            return False
+        finally:
+            self.i = i
 
     def several(self):
         at, out = self.at, [self.expr()]
@@ -499,18 +831,14 @@ class Reader:
         run = self.is_('async')
         if run:
             self.i += 1
+        if self.kind == 'id' and self.v == 'from' and self.peek()[0] in ('id', 'key') and self.peek()[1] not in ('in', 'is', 'as') and (self.peek(2)[1] in ('in', '<', '.', '[', '?') or self.peek(3)[1] == 'in'):
+            return self.query()
         if self.kind == 'id' and self.peek()[1] == '=>':
             n = self.name()
             self.i += 1
             return self.arrow(at, [n], [None], run)
         if self.is_('('):   # (a, b) => ..., (int a, int b) => ...
-            j, deep = self.i, 0
-            while self.t[j][0] != 'end':
-                deep += (self.t[j][1] == '(') - (self.t[j][1] == ')')
-                if not deep:
-                    break
-                j += 1
-            if self.t[min(j + 1, len(self.t) - 1)][1] == '=>':
+            if self.behind() == '=>':
                 names, types = [], []
                 self.i += 1
                 while not self.take(')'):
@@ -537,6 +865,8 @@ class Reader:
 
     def arrow(self, at, names, types, run):
         b = self.block() if self.is_('{') else ('block', at, [('short', at, self.expr())], at)
+        if holds(b, 'yield'):
+            raise Bad(at, 'yield does not go into a =>. Write a method for it')
         return 'arrow', at, names, ('block', at, [('go', at, b)], b[3]) if run else b, types
 
     def binary(self, level):
@@ -562,6 +892,8 @@ class Reader:
 
     def pattern(self):
         """What stands behind is, and before => in a switch: null, 5, > 5, Song, Song s, not ..., ... or ..."""
+        ends = {'and', 'or', 'when', *(QUERY if self.asking else ())}
+
         def one():
             at = self.at
             if self.take_id('not'):
@@ -571,14 +903,16 @@ class Reader:
             if op := self.take('<', '>', '<=', '>='):
                 return 'than', at, op, self.binary(8)
             if self.take('('):
-                p = self.pattern()
+                ps = [self.pattern()]
+                while self.take(','):
+                    ps.append(self.pattern())
                 self.need(')')
-                return p
+                return ps[0] if len(ps) == 1 else ('each', at, ps)
             if self.take('var'):
                 return 'type', at, None, self.name()
-            if self.kind == 'id' and (self.v in BASIC or self.v in self.known or self.peek()[0] == 'id' and self.peek()[1] not in ('and', 'or', 'when')) and self.peek()[1] != '.':
+            if self.kind == 'id' and (self.v in BASIC or self.v in self.known or self.peek()[0] == 'id' and self.peek()[1] not in ends) and self.peek()[1] != '.':
                 t = self.type(True)
-                return 'type', at, t, self.name() if self.kind == 'id' and self.v not in ('and', 'or', 'when') else None
+                return 'type', at, t, self.name() if self.kind == 'id' and self.v not in ends else None
             return 'fixed', at, self.binary(8)
         p = one()
         while self.kind == 'id' and self.v in ('and', 'or'):
@@ -593,16 +927,17 @@ class Reader:
             return ('step', at, op, self.unary(), True) if op in ('++', '--') else ('one', at, op, self.unary())
         if self.take('await'):
             return 'await', at, self.unary()
-        if self.is_('(') and self.peek()[0] == 'id' and (self.peek()[1] in BASIC or self.peek()[1] in self.known or self.peek()[1] in SMALL):
+        if self.kind == 'id' and self.v == 'unchecked' and self.peek()[1] == '(':
+            self.i += 1
+        if self.is_('(') and self.peek()[0] == 'id' and (self.peek()[1] in BASIC or self.peek()[1] in self.known):
             i = self.i
             self.i += 1
             try:
                 t = self.type()
-                if self.take(')') and (self.kind in ('id', 'num', 'str', 'char', 'dstr') or self.is_('(', 'this', 'new', 'true', 'false', 'null') or t in ('int', 'long', 'double', 'char', 'byte') and self.is_('-', '!', '~')):
+                if self.take(')') and (self.kind in ('id', 'num', 'str', 'char', 'dstr') or self.is_('(', 'this', 'new', 'true', 'false', 'null') or isinstance(t, str) and t in NUMBERS and self.is_('-', '!', '~')):
                     return 'cast', at, t, self.unary()
             except Bad:
-                if self.peek(0)[1] in SMALL:
-                    raise
+                pass
             self.i = i
         return self.after(self.simple())
 
@@ -683,12 +1018,18 @@ class Reader:
         if k == 'num':
             self.i += 1
             n = v.replace('_', '')
-            if n[:2].lower() == '0x':
-                return 'num', at, 'long' if n[-1] in 'lL' or int(n.rstrip('lL'), 16) > 0x7fffffff else 'int', n.rstrip('lL')
-            if re.search(r'[.eEfFdDmM]', n):
+            hexed = n[:2].lower() == '0x'
+            if not hexed and n[:2].lower() != '0b' and re.search(r'[.eEfFdDmM]', n):
+                t = 'float' if n[-1] in 'fF' else 'double'
                 n = n.rstrip('fFdDmM')
-                return 'num', at, 'double', n if re.search('[.eE]', n) else n + '.0'
-            return 'num', at, 'long' if n[-1] in 'lL' or int(n) > 0x7fffffff else 'int', str(int(n.rstrip('lL')))
+                return 'num', at, t, n if re.search('[.eE]', n) else n + '.0'
+            end = n[len(n.rstrip('uUlL')):].lower()
+            n = n.rstrip('uUlL')
+            k = int(n, 16) if hexed else int(n, 2) if n[:2].lower() == '0b' else int(n)
+            t = next((t for t in ('int', 'uint', 'long', 'ulong') if k <= MOST[t] and ('u' not in end or t[0] == 'u') and ('l' not in end or t[-4:] == 'long')), None)
+            if not t:
+                raise Bad(at, f'{v} is too big, even for a ulong')
+            return 'num', at, t, n if hexed else str(k)
         if k == 'str':
             self.i += 1
             return 'str', at, v[2:-1].replace('""', '"') if v[0] == '@' else unescape(v[1:-1])
@@ -702,7 +1043,7 @@ class Reader:
                 if isinstance(p, str):
                     parts.append(('str', at, p))
                     continue
-                r = Reader(p[0], self.known)
+                r = Reader(p[0], self.known, self)
                 r.t = [(a, b, (at[0], at[1] + p[2] + c[1] - 1)) for a, b, c in r.t]
                 e = r.expr()
                 if r.kind != 'end':
@@ -727,13 +1068,35 @@ class Reader:
                 self.need(')')
             return 'default', at, t
         if self.take('('):
-            e = self.expr()
+            of = []
+            while True:
+                n = self.name() if self.kind == 'id' and self.peek()[1] == ':' and self.peek()[0] == 'op' else None
+                if n:
+                    self.i += 1
+                e = self.expr()
+                of.append((n or (e[2] if e[0] == 'name' else e[3] if e[0] == 'dot' else None), e))
+                if not self.take(','):
+                    break
             self.need(')')
-            return e
+            return of[0][1] if len(of) == 1 else ('tuple', at, of)
         if self.take('new'):
             if self.take('['):
                 self.need(']')
                 return 'newlist', at, None, self.braces()
+            if self.take('{'):   # new { x.Name, Age = 5 }
+                of = []
+                while not self.take('}'):
+                    n = self.name() if self.kind == 'id' and self.peek()[1] == '=' else None
+                    if n:
+                        self.i += 1
+                    e = self.expr()
+                    n = n or (e[2] if e[0] == 'name' else e[3] if e[0] == 'dot' else None)
+                    if not n:
+                        raise Bad(e[1], 'this needs a name: new { Name = ... }')
+                    of.append((n, e))
+                    if not self.is_('}'):
+                        self.need(',')
+                return 'anon', at, of
             t = None if self.is_('(') else self.type()
             if self.is_('['):
                 self.i += 1
@@ -741,13 +1104,13 @@ class Reader:
                 if self.take(','):
                     m = self.expr()
                     self.need(']')
-                    return 'newgrid', at, t, n, m
+                    return ('newlist', at, ('grid', t), self.braces()) if self.is_('{') else ('newgrid', at, t, n, m)
                 self.need(']')
                 while self.is_('[') and self.peek()[1] == ']':
                     self.i += 2
                     t = 'arr', t
                 return ('newlist', at, ('arr', t), self.braces()) if self.is_('{') else ('newarr', at, t, n)
-            if t and self.is_('{') and t[0] in ('arr', 'list'):
+            if t and self.is_('{') and t[0] in ('arr', 'list', 'grid'):
                 return 'newlist', at, t, self.braces()
             args = self.args() if self.is_('(') else []
             sets = None
@@ -760,6 +1123,14 @@ class Reader:
                     if self.take('['):
                         key = self.expr()
                         self.need(']')
+                    elif self.take('{'):   # { { "one", 1 }, { "two", 2 } }
+                        key = self.expr()
+                        self.need(',')
+                        sets.append((key, self.expr_or_array()))
+                        self.need('}')
+                        if not self.is_('}'):
+                            self.need(',')
+                        continue
                     else:
                         key = self.name()
                     self.need('=')
@@ -767,8 +1138,6 @@ class Reader:
                     if not self.is_('}'):
                         self.need(',')
             return 'new', at, t, args, sets
-        if k == 'key' and v in NOT_YET:
-            raise Bad(at, f'{NOT_YET[v]}: not in Studio\'s C# yet')
         raise Bad(at, f'a value is missing before {v}' if v else 'a value is missing at the end')
 
 
@@ -778,7 +1147,8 @@ def low(s):
 
 
 SAYS_YES = {'draw_picture', 'mark_of', 'app_visible', 'write_file', 'link_open', 'sound_playing'}
-YES_FIELDS = {'visible', 'enabled', 'checked', 'filled', 'multiline', 'held', 'touch_down', 'touch2_down'}
+YES_FIELDS = {'fullscreen', 'keep_open', 'autorotate', 'visible', 'enabled', 'checked', 'filled', 'multiline', 'held', 'touch_down', 'touch2_down'}
+FORM_FIELDS = {'fullscreen': ('fullscreen', 'bool'), 'keepopen': ('keep_open', 'bool'), 'autorotate': ('autorotate', 'bool'), 'orientation': ('orientation', ('enum', 'Orientation'))}
 PREFIX = {'bars': 'bar', 'chart': 'chart', 'wave': 'chart', 'chat': 'chat', 'log': 'log'}
 BY_NAME = {low(v[0]): k for k, v in P.KINDS.items()}
 
@@ -825,6 +1195,8 @@ def property_of(kind, name):
     n = low(name)
     if n in ('mood', 'face') and kind in ('orcinus', None):
         return 'face', 'Mood', 'set_face'
+    if kind == 'call' and n in ('state', 'muted'):
+        return ('value', ('enum', 'CallState'), None) if n == 'state' else ('checked', 'bool', None)
     for key, label, typ, _ in P.KINDS[kind][2] if kind else [q for k in P.KINDS.values() for q in k[2]]:
         if n in (low(label), key):
             setter = {'text': 'set_text', 'sub': 'set_sub', 'picture': 'set_picture'}.get(key)
@@ -841,31 +1213,72 @@ def property_of(kind, name):
     return None
 
 
-def shown(t):
-    """A type the way C# writes it."""
+class Tup(tuple):
+    """('tuple', int, string): values that belong together. Their names do not make it another type."""
+    names = ()
+
+    def __new__(cls, ts, names=()):
+        t = super().__new__(cls, ('tuple', *ts))
+        t.names = tuple(names) or (None,) * len(ts)
+        return t
+
+
+def shown(t, bare=False):
+    """A type the way C# writes it. bare: without the names in a (int a, int b)."""
     if isinstance(t, str) or t is None:
         return t or 'nothing'
-    k = t[0]
+    k, map_ = t[0], lambda f, x: map(functools.partial(shown, bare=bare), x)
+    if k == 'tuple':
+        return '(' + ', '.join(shown(x, bare) + (f' {n}' if n and not bare else '') for x, n in zip(t[1:], getattr(t, 'names', [None] * len(t)))) + ')'
     if k == 'fn':
-        return ('Func<' + ', '.join(map(shown, [*t[1], t[2]])) + '>') if t[2] != 'void' else 'Action' + (f'<{", ".join(map(shown, t[1]))}>' if t[1] else '')
+        return ('Func<' + ', '.join(map_(shown, [*t[1], t[2]])) + '>') if t[2] != 'void' else 'Action' + (f'<{", ".join(map_(shown, t[1]))}>' if t[1] else '')
     if k == 'ctl':
         return P.KINDS[t[1]][0] if t[1] else 'Control'
     if k == 'task':
-        return 'Task' + (f'<{shown(t[1])}>' if t[1] != 'void' else '')
-    return {'arr': '{}[]', 'grid': '{}[,]', 'opt': '{}?', 'list': 'List<{}>', 'seq': 'IEnumerable<{}>', 'dict': 'Dictionary<{}, {}>', 'pair': 'KeyValuePair<{}, {}>', 'items': 'Items', 'ptr': 'ref {}'}.get(k, '{}').format(*map(shown, t[1:]))
+        return 'Task' + (f'<{shown(t[1], bare)}>' if t[1] != 'void' else '')
+    return {'arr': '{}[]', 'grid': '{}[,]', 'opt': '{}?', 'list': 'List<{}>', 'seq': 'IEnumerable<{}>', 'it': 'IEnumerator<{}>', 'flow': 'IAsyncEnumerable<{}>', 'dict': 'Dictionary<{}, {}>', 'pair': 'KeyValuePair<{}, {}>', 'items': 'Items', 'ptr': 'ref {}'}.get(k, '{}').format(*map_(shown, t[1:]))
 
 
 def mangled(t):
-    return re.sub(r'\W+', '_', shown(t).replace('[]', '_arr').replace('[,]', '_grid').replace('?', '_opt')).strip('_')
+    return re.sub(r'\W+', '_', shown(t, True).replace('(', '_t_').replace('[]', '_arr').replace('[,]', '_grid').replace('?', '_opt')).strip('_')
 
 
 def value(t):
-    return t in VALUES if isinstance(t, str) else t[0] in ('enum', 'pair')
+    return t in VALUES if isinstance(t, str) else t[0] in ('enum', 'pair', 'struct', 'tuple')
 
 
-NUMBERS = {'char': 0, 'byte': 0, 'int': 1, 'long': 2, 'double': 3}
-C_OF = {'int': 'int', 'long': 'long long', 'double': 'double', 'bool': 'int', 'string': 'Str', 'char': 'int', 'void': 'void', 'Mood': 'Str', 'Form': 'Form *', 'Link': 'Link *', 'Place': 'Place *', 'DateTime': 'long long', 'Random': 'int', 'object': 'void *', 'null': 'void *', 'byte': 'unsigned char', 'TimeSpan': 'double', 'never': 'int'}
-VALUES = {'char', 'byte', 'int', 'long', 'double', 'bool', 'DateTime', 'TimeSpan', 'Random'}   # what can never be null
+def several(t):
+    """More than one word of memory: a struct, a tuple."""
+    return t[0] in ('pair', 'struct', 'tuple')
+
+
+NUMBERS = {'char': 0, 'byte': 0, 'sbyte': 0, 'short': 0, 'ushort': 0, 'int': 1, 'uint': 1.5, 'long': 2, 'ulong': 2.5, 'float': 3, 'double': 4}
+WHOLE = {*NUMBERS} - {'float', 'double'}
+INTO = {'sbyte': 'short int long float double', 'byte': 'short ushort int uint long ulong float double', 'short': 'int long float double', 'ushort': 'int uint long ulong float double', 'char': 'ushort int uint long ulong float double',   # what goes into what without a word
+        'int': 'long float double', 'uint': 'long ulong float double', 'long': 'float double', 'ulong': 'float double', 'float': 'double', 'double': 'float'}
+MOST = {'sbyte': 127, 'byte': 255, 'short': 32767, 'ushort': 65535, 'char': 0x10ffff, 'int': 0x7fffffff, 'uint': 0xffffffff, 'long': (1 << 63) - 1, 'ulong': (1 << 64) - 1}
+LEAST = {t: 0 if t[0] == 'u' or t in ('byte', 'char') else -k - 1 for t, k in MOST.items()}
+
+
+def in_c(k, t):
+    """A whole number as C writes it."""
+    return f'(-{-k - 1}{"ll" if t == "long" else ""}-1)' if k == LEAST[t] and k else f'{k}' + {'uint': 'u', 'long': 'll', 'ulong': 'ull'}.get(t, '')
+
+
+def both(a, b):
+    """The type two numbers are calculated in, as C# says it. None: a ulong and something that can be below 0."""
+    s = a.t, b.t
+    for t in ('double', 'float'):
+        if t in s:
+            return t
+    below = [v for v in (a, b) if LEAST[v.t] and not (v.k is not None and v.k >= 0)]
+    if 'ulong' in s:
+        return None if below else 'ulong'
+    return 'long' if 'long' in s or 'uint' in s and below else 'uint' if 'uint' in s else 'int'
+
+
+C_OF = {'sbyte': 'signed char', 'short': 'short', 'ushort': 'unsigned short', 'uint': 'unsigned', 'ulong': 'unsigned long long', 'float': 'float', 'int': 'int', 'long': 'long long', 'double': 'double', 'bool': 'int', 'string': 'Str', 'char': 'int', 'void': 'void', 'Mood': 'Str', 'Form': 'Form *', 'Link': 'Link *', 'Place': 'Place *', 'DateTime': 'long long', 'Random': 'int', 'object': 'void *', 'null': 'void *', 'byte': 'unsigned char', 'TimeSpan': 'double', 'never': 'int'}
+VALUES = {*NUMBERS, 'bool', 'DateTime', 'TimeSpan', 'Random'}   # what can never be null
 
 
 def c_of(t):
@@ -873,14 +1286,18 @@ def c_of(t):
         return C_OF[t]
     if t[0] in ('opt', 'ptr'):
         return f'{c_of(t[1])} *'
-    return {'arr': 'CsList *', 'list': 'CsList *', 'seq': 'CsList *', 'grid': 'CsList *', 'dict': 'CsDict *', 'pair': 'CsPair', 'ctl': 'Control *', 'enum': 'int', 'fn': 'CsFn *', 'task': 'CsTask *'}.get(t[0]) or f'struct cs_{mangled(t[1])} *'
+    if t[0] in ('struct', 'tuple'):
+        return f'struct cs_{mangled(t[1] if t[0] == "struct" else t)}'
+    return {'arr': 'CsList *', 'list': 'CsList *', 'seq': 'CsList *', 'flow': 'CsList *', 'it': 'CsRow *', 'grid': 'CsList *', 'dict': 'CsDict *', 'pair': 'CsPair', 'ctl': 'Control *', 'enum': 'int', 'fn': 'CsFn *', 'task': 'CsTask *'}.get(t[0]) or f'struct cs_{mangled(t[1])} *'
 
 
 def none_of(t):
-    return '"calm"' if t == 'Mood' else f'({c_of(t)}){{0}}' if t[0] == 'pair' else '0'
+    return '"calm"' if t == 'Mood' else f'({c_of(t)}){{0}}' if several(t) else '0'
 
 
-C_TYPES = {'int': 'int', 'bool': 'bool', '_Bool': 'bool', 'double': 'double', 'long': 'long', 'long long': 'long', 'int64_t': 'long', 'unsigned char': 'byte', 'uint8_t': 'byte', 'const char *': 'string', 'void': 'void',
+C_TYPES = {**{f'{s}{n}': t if not s else ('arr', t) for t, ns in {'uint': ('unsigned', 'unsigned int', 'uint32_t'), 'short': ('short', 'int16_t'), 'ushort': ('unsigned short', 'uint16_t'), 'sbyte': ('signed char', 'int8_t'), 'ulong': ('unsigned long long', 'unsigned long', 'uint64_t', 'size_t'), 'float': ('float',)}.items() for n in ns for s in ('',)},
+           **{f'{c}{n} *': ('arr', t) for t, ns in {'uint': ('unsigned', 'unsigned int', 'uint32_t'), 'short': ('short', 'int16_t'), 'ushort': ('unsigned short', 'uint16_t'), 'long': ('long long', 'int64_t'), 'float': ('float',)}.items() for n in ns for c in ('', 'const ')},
+           'int': 'int', 'bool': 'bool', '_Bool': 'bool', 'double': 'double', 'long': 'long', 'long long': 'long', 'int64_t': 'long', 'unsigned char': 'byte', 'uint8_t': 'byte', 'const char *': 'string', 'void': 'void',
            'int *': ('arr', 'int'), 'const int *': ('arr', 'int'), 'double *': ('arr', 'double'), 'const double *': ('arr', 'double'), 'unsigned char *': ('arr', 'byte'), 'const unsigned char *': ('arr', 'byte'), 'uint8_t *': ('arr', 'byte'), 'const uint8_t *': ('arr', 'byte'), 'Control *': 'Control', 'Form *': 'Form', 'Link *': 'Link'}
 
 
@@ -922,8 +1339,8 @@ def cn(n):
 
 class V:
     """A value: its C, its type; busy: it does something, so its turn matters; kind of place it can be stored in."""
-    def __init__(self, c, t, busy=False, store=None, plain=None):
-        self.c, self.t, self.busy, self.store, self.plain = c, t, busy, store, plain   # store: None, 'lv' (a C place) or a function (V) -> C; plain: the text of a "..."
+    def __init__(self, c, t, busy=False, store=None, plain=None, k=None):
+        self.c, self.t, self.busy, self.store, self.plain, self.k = c, t, busy, store, plain, k   # store: None, 'lv' (a C place) or a function (V) -> C; plain: the text of a "..."; k: a number that is known now
 
 
 class Info:
@@ -932,6 +1349,7 @@ class Info:
         self.u, self.m, self.n, self.key, self.env, self.c = unit, m, m[2], key, env, 'cs_' + mangled(key)
         self.face, self.abstract = 'interface' in m[5], 'abstract' in m[5]
         self.fields, self.funcs, self.up, self.faces, self.slots, self.looked, self.wanted = {}, {}, None, [], [], False, False
+        self.autos = {n for k in m[4] if k[0] == 'field' and 'auto' in k[5] for n, _ in k[3]}   # { get; set; }
 
 
 @functools.lru_cache(None)
@@ -940,7 +1358,7 @@ def own():
     return Reader((P.RUNTIME / 'own.cs').read_text()).file()
 
 
-ERRORS = {5: 'IndexOutOfRangeException', 7: 'Exception', 8: 'DivideByZeroException', 11: 'NullReferenceException', 12: 'InvalidCastException', 13: 'KeyNotFoundException', 14: 'FormatException'}
+ERRORS = {5: 'IndexOutOfRangeException', 7: 'Exception', 8: 'DivideByZeroException', 11: 'NullReferenceException', 12: 'InvalidCastException', 13: 'KeyNotFoundException', 14: 'FormatException', 15: 'InvalidOperationException'}
 
 
 class World:
@@ -948,18 +1366,25 @@ class World:
     def __init__(self, project, texts):
         self.project, self.trees, self.problems, self.classes, self.enums, self.delegates = project, {}, [], {}, {}, {}
         self.inst, self.infos, self.jobs, self.done, self.boxes, self.sigs, self.events, self.ext, self.made, self.origin, self.tries = {}, {}, [], False, {}, {}, set(), {}, {}, None, False
+        self.tuples = {}
         names = {m[1] or m[2] for t in texts.values() for m in re.finditer(DECLARES, t)} | {m[2] for m in own() if m[0] == 'class'}
+        statics = {}
         for f, text in texts.items():
             try:
-                tree, out = Reader(text, names).file(), []
+                r = Reader(text, names)
+                tree, out = r.file(), []
+                statics[f] = r.statics
                 for m in tree:   # class Form1 : Form { ... } is the form itself
                     out += m[4] if m[0] == 'class' and (m[2].lower() == f.lower() or 'Form' in m[3]) else [m]
                 self.trees[f] = out
             except Bad as e:
                 self.problems.append((f, *e.at, 'error', e.text))
         self.units = {f: Unit(self, f, tree) for f, tree in self.trees.items()}
-        self.own = Unit(self, 'own', own())
+        self.own, self.ours = Unit(self, 'own', own()), set()
         self.names(self.own, self.own.tree)
+        self.ours = set(self.enums)   # one of yours with the same name takes its place
+        for f, u in self.units.items():
+            u.statics = statics[f]
         for u in self.units.values():
             self.names(u, u.tree)
         self.c_functions = c_functions(project.c_texts()) if hasattr(project, 'c_texts') else {}
@@ -968,7 +1393,7 @@ class World:
 
     def names(self, u, tree):
         for m in tree:
-            there = m[2] in self.classes and self.classes[m[2]][0] is not self.own or m[2] in self.enums or m[2] in self.delegates if m[0] in ('enum', 'class', 'delegate') else False
+            there = m[2] in self.classes and self.classes[m[2]][0] is not self.own or m[2] in self.enums and m[2] not in self.ours or m[2] in self.delegates if m[0] in ('enum', 'class', 'delegate') else False
             if there:
                 self.problems.append((u.name, *m[1], 'error', f'there are two things called {m[2]}'))
             elif m[0] == 'enum':
@@ -999,6 +1424,16 @@ class World:
         if key not in self.infos:
             self.infos[key] = Info(u, m, key, dict(zip(m[6], args)))
         return key
+
+    def anon(self, names):
+        """new { Name = ..., Age = ... }: a class with these names, made the first time."""
+        n = 'Anonymous_' + '_'.join(names)
+        if n not in self.classes:
+            ts = [f'T{k}' for k in range(len(names))]
+            says = ' + ", '.join(f'{x} = " + {x}' for x in names)
+            text = f'class {n}<{", ".join(ts)}> {{ ' + ' '.join(f'public {t} {x};' for t, x in zip(ts, names)) + f' public override string ToString() => "{{ {says} + " }}"; public bool Equals({n}<{", ".join(ts)}> o) => o != null && ' + ' && '.join(f'Comparer.Same({x}, o.{x})' for x in names) + '; }'
+            self.classes[n] = self.own, Reader(text).file()[0]
+        return n
 
     def want(self, i):
         """This class goes into the program."""
@@ -1056,12 +1491,17 @@ class World:
                             f['slot'] = k
                         elif f['n'] not in ('ToString', 'Equals', 'GetHashCode'):
                             i.u.bad(f['m'][1], f'there is no virtual {f["n"].removeprefix("get_").removeprefix("set_")} like this in what {i.n} extends')
+                    elif 'struct' in i.m[5]:
+                        pass
                     elif w & {'virtual', 'abstract'} or i.face:
                         f['slot'] = len(i.table)
                         i.table.append(f)
         return i.table
 
     def box(self, t):
+        if t[0] == 'struct':
+            self.want(self.info(t[1]))
+            return self.info(t[1]).c + '_is'
         t = ('ctl', None) if t[0] == 'ctl' else t
         if mangled(t) not in self.boxes:
             self.boxes[mangled(t)] = None
@@ -1071,6 +1511,8 @@ class World:
                 self.boxes[mangled(t)] = t, u.text(V(f'(*({c_of(t)} *)((CsBox *)o)->v)', t), (1, 1)).c
             self.jobs.append(make)
         return f'cs_is_{mangled(t)}'
+
+    turns = False   # whether something runs beside the window
 
     def finish(self):
         if self.done:
@@ -1085,17 +1527,42 @@ class World:
                 for n in {*ERRORS.values()}:
                     self.own.fresh({'cs_said': ('string', 'cs_said')})
                     self.made[n] = self.own.x(('new', (1, 1), n, [('name', (1, 1), 'cs_said')], None)).c
+            elif less := [i for i in self.infos.values() if 'struct' in i.m[5] and not i.wanted]:
+                for i in less:
+                    self.info(i.key), self.want(i)
             else:
                 break
 
     def header(self):
         self.finish()
         used = [i for i in self.infos.values() if i.wanted]
-        out = [MARK + 'your .cs files. */', '#pragma once', '#include "cs.h"', *[f'struct {i.c};' for i in self.infos.values()]]
+        out = [MARK + 'your .cs files. */', '#pragma once', '#include "cs.h"', '#define CS_TICK ' + ('(--cs_ticks < 0 ? cs_turn() : (void)0)' if self.turns else '(void)0'), *[f'struct {i.c};' for i in self.infos.values()]]
+        there, on_way = set(), []
+        def first(t):   # what lies inside of something as a whole has to be known before it
+            if t[0] == 'tuple' and mangled(t) not in there:
+                there.add(mangled(t))
+                for x in t[1:]:
+                    first(x)
+                out.append(f'{c_of(t)} {{ ' + ' '.join(f'{c_of(x)} i{k + 1};' for k, x in enumerate(t[1:])) + ' };')
+            elif t[0] == 'struct':
+                if t[1] in on_way:
+                    i = self.info(t[1])
+                    i.u.bad(i.m[1], f'{i.n} cannot have a whole {i.n} inside of itself. A class can')
+                elif t[1] not in there:
+                    lay(self.info(t[1]))
+        def lay(i):
+            there.add(i.key), on_way.append(i.key)
+            fs = [(k, t) for c in reversed(list(self.chain(i.key))) for k, (t, st, _, _) in c.fields.items() if not st]
+            for _, t in fs:
+                first(t)
+            on_way.pop()
+            head = '' if 'struct' in i.m[5] and fs else 'char cs_empty; ' if 'struct' in i.m[5] else 'const CsType *is; '
+            out.append(f'struct {i.c} {{ {head}' + ' '.join(f'{c_of(t)} {cn(k)};' for k, t in fs) + ' };')
         for i in used:
-            if not (i.m[5] & {'static'}):
-                fs = [(k, t) for c in reversed(list(self.chain(i.key))) for k, (t, st, _, _) in c.fields.items() if not st]
-                out.append(f'struct {i.c} {{ const CsType *is; ' + ' '.join(f'{c_of(t)} {cn(k)};' for k, t in fs) + ' };')
+            if not (i.m[5] & {'static'}) and i.key not in there:
+                lay(i)
+        for t in self.tuples.values():
+            first(t)
         for i in used:
             out += [f'extern const CsType {i.c}_is;'] if not i.m[5] & {'static'} else []
             out += [f'extern {c_of(t)} {i.c}_{k};' for k, (t, st, _, _) in i.fields.items() if st]
@@ -1111,16 +1578,18 @@ class World:
         fs, out = list(self.units), []
         for n, b in self.boxes.items():
             t, c = b
+            out.append(f'/* {shown(t)} */')
             out.append(f'static Str cs_text_{n}(void *o) {{ return {c}; }}\nconst CsType cs_is_{n} = {{{c_text(shown(t))}, 0, 0, 0, cs_text_{n}, {int(value(t))}}};')
         for s, takes in self.sigs.items():
             raw = ', '.join(f'{RAW.get(t, c_of(t))} cs_r{i}' for i, t in enumerate(takes))
             names = ', '.join(f'cs_r{i}' for i in range(len(takes)))
-            out += [f'static void cs_go_{s}(int cs_i{", " + raw if raw else ""}) {{ cs_in(); CsFn *f = lent_to(cs_i); if (f) ((void (*)({", ".join(["void *", *map(c_of, takes)])}))f->code)({", ".join(["f->me", *(from_c(t, i) for i, t in enumerate(takes))])}); cs_out(); }}',
+            out += [f'static void cs_go_{s}(int cs_i{", " + raw if raw else ""}) {{ cs_in(); CsFn *f = lent_to(cs_i); ' + ('if (!cs_r0) lent_over(cs_i); ' if takes[:1] == ('int',) else '') + f'if (f) ((void (*)({", ".join(["void *", *map(c_of, takes)])}))f->code)({", ".join(["f->me", *(from_c(t, i) for i, t in enumerate(takes))])}); cs_out(); }}',
                     '\n'.join(f'static void cs_go_{s}_{k}({raw or "void"}) {{ cs_go_{s}({", ".join([str(k)] + [names] * bool(names))}); }}' for k in range(128)),
                     f'static void *const cs_all_{s}[] = {{{", ".join(f"cs_go_{s}_{k}" for k in range(128))}}};\nvoid *cs_lend_{s}(CsFn *f, const char *key, int once) {{ return f ? cs_all_{s}[lend(f, key, once)] : NULL; }}']
         ev = sorted(self.events)
-        out += [f'static void cs_ev_{e}(Control *c) {{ fire(c, offsetof(Control, on_{e})); }}' for e in ev]
-        out.append('const struct CsEvent cs_events[] = {' + ''.join(f'{{offsetof(Control, on_{e}), cs_ev_{e}}}, ' for e in ev) + '{0, 0}};')
+        at = lambda e: f'offsetof(Form, on_{e[5:]})' if e.startswith('form ') else f'offsetof(Control, on_{e})'
+        out += [f'static void cs_ev_{e.replace(" ", "_")}(Control *c) {{ fire(c, {at(e)}); }}' for e in ev]
+        out.append('const struct CsEvent cs_events[] = {' + ''.join(f'{{{at(e)}, cs_ev_{e.replace(" ", "_")}}}, ' for e in ev) + '{0, 0}};')
         if self.made:
             out.append('static void *cs_made(int kind, Str cs_said) { switch (kind) { ' + ' '.join(f'case {k}: return {self.made[n]};' for k, n in ERRORS.items() if k != 7) + f' default: return {self.made["Exception"]}; }} }}')
         out.append('void *(*const cs_make)(int, Str) = ' + ('cs_made;' if self.made else 'NULL;'))
@@ -1129,6 +1598,9 @@ class World:
                           'Form **const cs_forms[] = {' + ''.join(f'&{f}, ' for f in self.project.forms) + '0};', 'void (*const cs_starts[])(void) = {own_cs_start, ' + ''.join(f'{cn(f)}_cs_start, ' for f in fs) + '0};', *out, '#undef HERE', '#define HERE cs_file, cs_line', mine, ''])
 
 
+# what own.cs asks the runtime for: Tasks.Aside() and so on
+STEPS = {'Aside': ('cs_aside()', ('task', 'void')), 'Sleep': ('cs_sleep({})', 'void'), 'Piece': ('({{ int cs_n; const void *cs_p = fetch_piece(&cs_n); cs_piece(cs_p, cs_n); }})', ('arr', 'byte')), 'Text': ('cs_text_of({}, {}, {}, HERE)', 'string'),
+         'Bytes': ('cs_bytes_of({})', ('arr', 'byte')), 'FileBytes': ('cs_file_bytes({})', ('arr', 'byte')), 'FilePut': ('cs_file_put({}, {})', 'bool')}
 RAW = {'string': 'const char *', 'Place': 'const Place *'}
 
 
@@ -1162,11 +1634,13 @@ class Unit:
         self.scopes, self.gives, self.me, self.static, self.early, self.env = [], 'void', None, True, [], {}
         self.controls = {c['name']: c['kind'] for c in self.form.controls} if self.form else {}
         self.handlers = {h: who for h, who, e in self.form.handlers()} if self.form else {}
+        self.statics = []   # using static Math;
         self.fresh()
 
     def fresh(self, scope=None):
         """Nothing around: before a method, or a value of a field."""
         self.scopes, self.frame, self.static, self.caught, self.guards, self.catching, self.holes = [scope or {}], None, True, set(), [], [], []
+        self.yields, self.labels, self.cases = None, [], []
         self.ends = self.back = ''
         self.into_task = self.runs = self.slow = False
 
@@ -1180,25 +1654,30 @@ class Unit:
     # ---- types
     def type(self, t, at):
         if isinstance(t, tuple):
-            k, of = t[0], [self.type(x, at) for x in t[1:]] if t[0] != 'gen' else [self.type(x, at) for x in t[2:]]
+            k, of = t[0], [self.type(x, at) for x in t[2:]] if t[0] in ('gen', 'tup') else [self.type(x, at) for x in t[1:]]
+            if k == 'tup':
+                of = [self.type(x, at) for x in t[2:]]
+                return self.tuple_of(of, t[1])
             if k == 'opt':
                 return of[0] if not value(of[0]) else ('opt', of[0])
             if k != 'gen':
-                if k == 'dict' and of[0] not in ('string', 'int', 'long', 'char', 'byte') and of[0][0] != 'enum':
-                    raise Bad(at, 'the key of a Dictionary is a string, a number or an enum')
+                if k == 'dict':
+                    self.keyed(of[0], at)
                 return k, *of
             n = t[1]
             if n in self.w.classes or n in self.w.delegates:
                 tps = (self.w.classes[n][1] if n in self.w.classes else self.w.delegates[n])[6 if n in self.w.classes else 5]
                 if len(tps) != len(of):
                     raise Bad(at, f'{n} takes {len(tps) or "no"} types in < >, not {len(of)}')
-                return ('class', self.w.of(n, of)) if n in self.w.classes else self.delegate(n, of, at)
+                return ('struct' if n in self.w.classes and 'struct' in self.w.classes[n][1][5] else 'class', self.w.of(n, of)) if n in self.w.classes else self.delegate(n, of, at)
             if n == 'Func':
                 return 'fn', tuple(of[:-1]), of[-1]
             if n in ('Action', 'Predicate', 'Comparison', 'EventHandler'):
                 return 'fn', {'Comparison': (of[0], of[0]), 'EventHandler': ('object', of[0])}.get(n, tuple(of)), {'Predicate': 'bool', 'Comparison': 'int'}.get(n, 'void')
-            if len(of) == 1 and (k := {'IEnumerable': 'seq', 'IReadOnlyList': 'seq', 'IReadOnlyCollection': 'seq', 'IList': 'list', 'ICollection': 'list', 'Task': 'task'}.get(n)):
+            if len(of) == 1 and (k := {'IEnumerable': 'seq', 'IReadOnlyList': 'seq', 'IReadOnlyCollection': 'seq', 'IOrderedEnumerable': 'seq', 'IEnumerator': 'it', 'IAsyncEnumerable': 'flow', 'IList': 'list', 'ICollection': 'list', 'Task': 'task', 'ValueTask': 'task'}.get(n)):
                 return k, of[0]
+            if n == 'IGrouping' and len(of) == 2:
+                return 'class', self.w.of('Grouping', of)
             if n == 'Nullable':
                 return self.type(('opt', t[2]), at)
             if n == 'KeyValuePair' and len(of) == 2:
@@ -1213,14 +1692,14 @@ class Unit:
                 raise Bad(at, f'{t} needs its type: {t}<{", ".join(self.w.classes[t][1][6])}>')
             if t not in self.w.infos:
                 self.w.infos[t] = Info(*self.w.classes[t], t, {})
-            return 'class', t
+            return 'struct' if 'struct' in self.w.classes[t][1][5] else 'class', t
         if t in self.w.enums:
             return 'enum', t
         if t in self.w.delegates:
             return self.delegate(t, [], at)
         if t == 'Action':
             return 'fn', (), 'void'
-        if t == 'Task':
+        if t in ('Task', 'ValueTask'):
             return 'task', 'void'
         if t == 'EventHandler':
             return 'fn', ('object', ('class', 'EventArgs')), 'void'
@@ -1234,6 +1713,26 @@ class Unit:
             return 'int'
         near = next((n for n in [*C_OF, *self.w.classes, *self.w.enums, *BASIC] if n.lower() == t.lower()), None)
         raise Bad(at, f'there is no type {t}' + (f'. Do you mean {near}?' if near else ''))
+
+    def tuple_of(self, ts, names=()):
+        t = Tup(ts, names)
+        self.w.tuples.setdefault(mangled(t), t)
+        return t
+
+    def keyed(self, t, at):
+        """How a key is looked for in a Dictionary: as a word, as a number, or by what is written in it."""
+        if t == 'string':
+            return 'word'
+        if t in WHOLE or t in ('bool', 'DateTime', 'Form') or t[0] in ('enum', 'ctl'):
+            return 'number'
+        if t[0] == 'class':
+            if self.w.classes[t[1].split('<')[0]][1][5] & {'interface'} or not self.w.funcs(t[1], 'Equals'):
+                return 'number'
+            if not t[1].startswith('Anonymous_'):
+                raise Bad(at, f'a {t[1]} with an Equals of its own cannot be a key. A struct or a tuple (int, string) can')
+        elif t in ('Mood', 'object', 'void', 'null', 'Random') or t[0] in ('arr', 'list', 'seq', 'dict', 'grid', 'fn', 'task', 'flow', 'it'):
+            raise Bad(at, f'{self.a(t)} cannot be the key of a Dictionary')
+        return 'sign'
 
     def delegate(self, n, of, at):
         m = self.w.delegates[n]
@@ -1263,8 +1762,14 @@ class Unit:
             i.m[5].add('interface')
         for t in i.m[3]:
             try:
+                if t in ('IEnumerable', 'IEnumerator'):
+                    continue
                 t = self.type(t, i.m[1])
-                if t[0] != 'class':
+                if t[0] == 'seq':   # its GetEnumerator() is all it takes
+                    if not i.face and not any(k[0] == 'func' and k[2] == 'GetEnumerator' for k in i.m[4]):
+                        raise Bad(i.m[1], f'{i.n} has to have GetEnumerator(), because {shown(t)} says so')
+                    continue
+                if t[0] != 'class' or 'struct' in i.m[5] and 'interface' not in self.w.classes[t[1].split('<')[0]][1][5]:
                     raise Bad(i.m[1], f'{i.n} cannot extend {self.a(t)}')
                 o = self.w.classes[t[1].split('<')[0]][1]
                 if 'interface' in o[5]:
@@ -1285,7 +1790,7 @@ class Unit:
                         if self.w.field(i.up, n):
                             raise Bad(k[1], f'{n} is there already, in {i.up}')
                         i.fields[n] = self.type(k[2], k[1]) if k[2] != 'var' else self.no_var(k[1]), k[4], e, k[1]
-                elif k[0] in ('func', 'prop'):
+                elif k[0] in ('func', 'prop', 'index'):
                     self.add(k, i, i.fields, i.funcs)
             except Bad as e:
                 self.bad(e.at or k[1], e.text)
@@ -1304,6 +1809,12 @@ class Unit:
                 funcs[f'get_{n}'] = [self.head(('func', at, f'get_{n}', t, [], None if get is True else get, static, words, [], None), i)]
             if put:
                 funcs[f'set_{n}'] = [self.head(('func', at, f'set_{n}', 'void', [('value', t, None, at, '')], None if put is True else put, static, words, [], None), i)]
+            return
+        if m[0] == 'index':   # get_this(i) and set_this(i, value)
+            _, at, n, t, p, get, put, static, words = m
+            for which, b, gives, takes in (('get', get, t, p), ('set', put, 'void', [*p, ('value', t, None, at, '')])):
+                if b or which == 'get' and 'got' in words or which == 'set' and 'put' in words:
+                    self.add(('func', at, f'{which}_this', gives, takes, b, static, words, [], None), i, fields, funcs)
             return
         n = m[2]
         if n in fields or f'get_{n}' in funcs:
@@ -1331,7 +1842,7 @@ class Unit:
             return {'n': n, 'c': n, 'gives': 'void', 'takes': takes, 'how': [''] * len(takes), 'm': m, 'owner': None, 'static': True, 'event': True, 'u': self, 'env': {}, 'open': False}
         open_, makes = bool(tps) and env is None, 'makes' in words
         f = {'n': n, 'm': m, 'owner': owner, 'static': static, 'event': False, 'u': self, 'env': {**(owner.env if owner else {}), **(env or {})}, 'open': open_, 'nth': nth, 'how': [p[4] for p in ps], 'first': first}
-        tail = (f'_{nth + 1}' if nth else '') + ''.join('_' + mangled(t) for t in (env or {}).values())
+        tail = (f'_{nth + 1}' if nth else '') + ''.join('_' + mangled(shown(t)) for t in (env or {}).values())
         f['c'] = n if 'extern' in words else (f'{owner.c}__make' if makes else f'{owner.c}_{n}' if owner else cn(n)) + tail
         if open_:
             f['takes'], f['gives'] = [(p[0], p[1], p[2]) for p in ps], gives
@@ -1341,6 +1852,8 @@ class Unit:
             f['takes'], f['gives'] = [(p[0], self.type(p[1], p[3]), p[2]) for p in ps], self.type(gives, at)
         finally:
             self.env = keep
+        if body and body[2] and body[2][0][0] == 'rows' and f['gives'][0] not in (('flow',) if body[2][0][3] else ('seq', 'it')):
+            raise Bad(at, f'{"an async method" if body[2][0][3] else "a method"} with yield gives {"IAsyncEnumerable" if body[2][0][3] else "IEnumerable"}<...>, not {shown(f["gives"])}')
         if body and body[2] and body[2][0][0] == 'go' and f['gives'] != 'void' and f['gives'][0] != 'task':
             raise Bad(at, f'an async method gives void, Task or Task<...>, not {shown(f["gives"])}')
         return f
@@ -1376,7 +1889,9 @@ class Unit:
         return re.sub(r'^\}\n(?!\n*#line)', '}\n#line 1 "cs.gen.c"\n', text, flags=re.M)
 
     def begin(self, c, t, e, at):
-        if not value(t):
+        if several(t):
+            self.starts.append(f'\tfor (size_t i = 0; i < sizeof {c} / sizeof(void *); i++) cs_root((void **)&{c} + i);')
+        elif not value(t):
             self.starts.append(f'\tcs_root(&{c});')
         if e:
             self.fresh()
@@ -1395,7 +1910,7 @@ class Unit:
                 self.tops.append(f'{c_of(t)} {i.c}_{n};')
                 self.begin(f'{i.c}_{n}', t, e, at)
         if not i.face and 'static' not in i.m[5]:
-            up, out = self.w.info(i.up) if i.up else None, []
+            up, out, whole = self.w.info(i.up) if i.up else None, [], 'struct' in i.m[5]
             for n, (t, st, e, at) in i.fields.items():
                 if not st and (e or t == 'Mood'):
                     self.fresh()
@@ -1403,8 +1918,9 @@ class Unit:
                         out += [f'#line {at[0]} "{self.name}.cs"', f'\tcs_this->{cn(n)} = {self.to(self.x(e, t), t, at).c if e else none_of(t)};']
                     except Bad as b:
                         self.bad(b.at or at, b.text)
-            self.body += [f'void {i.c}__init(struct {i.c} *cs_this)', '{', '\t(void)cs_this;'] + ([f'\t{up.c}__init((struct {up.c} *)cs_this);'] if up else []) + out + ['}',
-                          f'struct {i.c} *{i.c}__new(void)', '{', f'\tstruct {i.c} *cs_this = cs_new(sizeof *cs_this, 0);', f'\tcs_this->is = &{i.c}_is;', f'\t{i.c}__init(cs_this);', '\treturn cs_this;', '}', '']
+            self.body += [f'void {i.c}__init(struct {i.c} *cs_this)', '{', '\t(void)cs_this;'] + ([f'\t{up.c}__init((struct {up.c} *)cs_this);'] if up else []) + out + ['}', '']
+            if not whole:
+                self.body += [f'struct {i.c} *{i.c}__new(void)', '{', f'\tstruct {i.c} *cs_this = cs_new(sizeof *cs_this, 0);', f'\tcs_this->is = &{i.c}_is;', f'\t{i.c}__init(cs_this);', '\treturn cs_this;', '}', '']
             if up and not i.funcs.get(i.n) and (b := next((b for b in self.w.chain(i.up) if b.funcs.get(b.n)), None)) and all(any(d is None for _, _, d in f['takes']) and f['how'][-1:] != ['params'] for f in b.funcs[b.n]):
                 self.bad(i.m[1], f'{b.n} takes something when it is made, so {i.n} needs a constructor: public {i.n}() : base(...) {{ }}')
             self.tables(i)
@@ -1439,13 +1955,22 @@ class Unit:
                     row.append(c)
                 else:
                     self.bad(i.m[1], f'{i.n} has to have {shown(f["gives"])} {n if f["n"][:4] in ("get_", "set_") else f["n"]}{"" if f["n"][:4] in ("get_", "set_") else "(" + ", ".join(shown(t) for _, t, _ in f["takes"]) + ")"}, because {o.n} says so')
+                if 'struct' in i.m[5] and row and row[-1] != '0':   # as an object a struct lies in a box
+                    self.n += 1
+                    ps = [f'{c_of(t)} {"*" * (h in ("out", "ref"))}a{k}' for k, ((_, t, _), h) in enumerate(zip(f['takes'], f['how']))]
+                    self.body.append(f'static {c_of(f["gives"])} cs_part{self.n}_({", ".join(["CsBox *o", *ps])}) {{ {"" if f["gives"] == "void" else "return "}{row[-1]}({", ".join([f"(struct {i.c} *)o->v", *(f"a{k}" for k in range(len(ps)))])}); }}')
+                    row[-1] = f'cs_part{self.n}_'
             self.body.append(f'static void *const {i.c}__{o.c}[] = {{{", ".join(row + ["0"])}}};')
             faces.append(f'{{&{o.c}_is, {i.c}__{o.c}}}')
         if faces:
             self.body.append(f'static const CsFace {i.c}__faces[] = {{{", ".join(faces)}, {{0, 0}}}};')
         self.body.append(f'static void *const {i.c}__vt[] = {{{", ".join([f["c"] if f["m"][5] else "0" for f in vt] + ["0"])}}};')
         text = next((f for f in self.w.funcs(i.key, 'ToString') if not f['takes'] and f['gives'] == 'string'), None)
-        self.body.append(f'const CsType {i.c}_is = {{{c_text(i.key)}, {f"&{self.w.info(i.up).c}_is" if i.up else 0}, {i.c + "__faces" if faces else 0}, {i.c}__vt, {f"(Str (*)(void *)){text["c"]}" if text else 0}, 0}};\n')
+        if text and 'struct' in i.m[5]:
+            self.n += 1
+            self.body.append(f'static Str cs_part{self.n}_(void *o) {{ return {text["c"]}((struct {i.c} *)((CsBox *)o)->v); }}')
+            text = {'c': f'cs_part{self.n}_'}
+        self.body.append(f'const CsType {i.c}_is = {{{c_text(i.key)}, {f"&{self.w.info(i.up).c}_is" if i.up else 0}, {i.c + "__faces" if faces else 0}, {i.c}__vt, {f"(Str (*)(void *)){text["c"]}" if text else 0}, {int("struct" in i.m[5])}}};\n')
 
     def need(self, f, at=None):
         """A method that is only made when somebody calls it."""
@@ -1462,6 +1987,7 @@ class Unit:
             self.w.jobs.append(make)
 
     def func(self, f):
+        """A method in C. When something runs beside the window, every call is a place where it may be the window's turn."""
         m = f['m']
         if m[5] is None or f.get('there'):
             return
@@ -1492,6 +2018,8 @@ class Unit:
             self.makes_first(f, out)
         self.scopes.append({})
         b = m[5]
+        if self is not self.w.own:
+            out.append('\tCS_TICK;')
         self.lines(b[2], out, 1)
         if self.gives != 'void' and not self.leaves(b):
             self.bad(b[3], f'{m[2].removeprefix("get_")} has to return a value here: {shown(self.gives)}')
@@ -1520,6 +2048,8 @@ class Unit:
         """Calls the constructor a class has, or the next base has when it has none."""
         for i in self.w.chain(key):
             if fs := i.funcs.get(i.n):
+                if not args and 'struct' in i.m[5] and all(f['takes'] for f in fs):
+                    return None
                 return self.call(fs, args, at, V(f'CS_THIS(struct {i.c}, {c})', ('class', i.key)), True)
         if args:
             raise Bad(at, f'{self.w.info(key).n} has no constructor that takes something. Write one: public {self.w.info(key).n}(...) {{ }}')
@@ -1530,7 +2060,7 @@ class Unit:
         if isinstance(e, (tuple, list)):
             for x in e:
                 out |= self.used_later(x)
-            if isinstance(e, tuple) and e and e[0] in ('arrow', 'go', 'inside'):
+            if isinstance(e, tuple) and e and e[0] in ('arrow', 'go', 'inside', 'rows'):
                 out |= set(self.names_in(e))
         return out
 
@@ -1539,8 +2069,10 @@ class Unit:
         if s is None:
             return False
         k = s[0]
-        if k in ('return', 'short', 'throws', 'go'):
+        if k in ('return', 'short', 'throws', 'go', 'rows', 'goto'):
             return True
+        if k == 'lock':
+            return self.leaves(s[3])
         if k == 'block':
             return any(self.leaves(x) for x in s[2])
         if k == 'if':
@@ -1553,6 +2085,13 @@ class Unit:
 
     # ---- statements
     def lines(self, ss, out, deep):
+        self.labels.append({})
+        for s in ss:
+            if s[0] == 'label':
+                self.n += 1
+                if any(s[2] in l for l in self.labels):
+                    self.bad(s[1], f'{s[2]}: is there already')
+                self.labels[-1][s[2]] = f'cs_g{self.n}_{s[2]}', len(self.guards)
         for s in ss:
             before, self.early, i = self.early, [], len(out)
             try:
@@ -1568,6 +2107,7 @@ class Unit:
                     for n, *_ in s[3]:
                         self.scopes[-1].setdefault(n, (t, cn(n), 'NULL'))
             self.early = before
+        self.labels.pop()
 
     def inner(self, s, out, deep):
         self.scopes.append({})
@@ -1601,12 +2141,16 @@ class Unit:
         return 'nothing' if t == 'void' else 'null' if t == 'null' else f'a {shown(t)}' if shown(t)[0].lower() not in 'aeiou' else f'an {shown(t)}'
 
     def leave(self, out, deep, upto):
-        """The way out of try { }: what finally says is done before a return, a break or a continue."""
+        """The way out of try { }: what finally says is done before a return, a break or a continue. upto: a kind of guard, or how many stay."""
         guards = self.guards
         for i in range(len(guards) - 1, -1, -1):
             g = guards[i]
-            if g[0] in upto:
+            if i < upto if isinstance(upto, int) else g[0] in upto:
                 break
+            if g[0] == 'rows':
+                out.append('\t' * deep + f'cs_end(&{g[1]});')
+            if g[0] == 'lock':
+                out.append('\t' * deep + f'cs_unlock({g[1]});')
             if g[0] in ('try', 'last'):
                 out.append('\t' * deep + f'cs_trying = {g[1]}.up;')
             if g[0] == 'last':
@@ -1635,6 +2179,29 @@ class Unit:
                         raise Bad(at, 'a variable cannot be void')
                     v = self.to(self.x(e, t), t, e[1]) if e else V(None, t)
                 put(self.declare(n, t, a, v.c) + ('' if e else ' (void)' + self.scopes[-1][n][1] + ';'))
+        elif k == 'using':
+            raise Bad(at, 'using var x = ...; goes until the next }, so it needs { } around it')
+        elif k == 'free':   # the end of a using
+            v = self.x(s[2])
+            if v.t is None:
+                return
+            n = next((n for n in ('DisposeAsync', 'Dispose')[not s[3]:] if v.t[0] in ('class', 'struct') and self.w.funcs(v.t[1], n)), None)
+            if v.t == 'Link':
+                return put(f'if ({v.c}) close_link({v.c});')
+            if v.t[0] == 'it':
+                return put(f'if ({v.c}) cs_end({v.c});')
+            if not n:
+                raise Bad(at, f'using goes with what has a Dispose() to call at the end, and {self.a(v.t)} has none')
+            e = 'call', at, ('dot', at, s[2], n), [], []
+            self.s(('do_', at, ('await', at, e) if n == 'DisposeAsync' else e) if v.t[0] == 'struct' else ('if', at, ('two', at, '!=', s[2], ('null', at)), ('do_', at, ('await', at, e) if n == 'DisposeAsync' else e), None), out, deep)
+        elif k == 'apart':   # var (a, b) = ...
+            v = self.x(s[3])
+            if v.t is None:
+                return
+            self.n += 1
+            here = f'cs_v{self.n}'
+            out.append(tab + f'{c_of(v.t) if v.t not in ("void", "null", "never") else "int"} {here} = {v.c};')
+            self.apart(s[2], V(here, v.t, store='lv'), at, out, deep, put)
         elif k == 'inside':   # int Twice(int n) { ... } in a method: a => with a name
             t = 'fn', tuple(self.type(p[1], p[3]) for p in s[4]), self.type(s[3], at)
             put(self.declare(s[2], t, at, None))
@@ -1644,7 +2211,49 @@ class Unit:
             v = self.closure(('arrow', at, [], s[2], []), (), gives, task=True)
             if gives is None:
                 self.gives = 'task', v.t[2]
-            put(f'cs_go({v.c}, 1);' if gives == 'void' else f'return cs_go({v.c}, 0);')
+            of = (self.gives if gives is None else gives)
+            put(f'cs_go({v.c}, 1, 0);' if gives == 'void' else f'return cs_go({v.c}, 0, {0 if of[1] == "void" else f"sizeof({c_of(of[1])})"});')
+        elif k == 'rows':   # a body with yield: it runs a piece further whenever somebody asks for the next one
+            t = self.gives
+            if t is None or t[0] not in (('flow',) if s[3] else ('seq', 'it')):
+                raise Bad(at, f'yield goes into a method that gives {"IAsyncEnumerable" if s[3] else "IEnumerable"}<...>' + (f', not {shown(t)}' if t else ''))
+            c = f'cs_lazy({self.closure(("arrow", at, [], s[2], []), (), "void", task=s[3], yields=t[1]).c}, sizeof({c_of(t[1])}), 0)'
+            put(f'return cs_row({c}, sizeof({c_of(t[1])}), HERE);' if t[0] == 'it' else f'return {c};')
+        elif k == 'yield':
+            if self.yields is None:
+                raise Bad(at, 'yield does not go into a =>. Write a method for it')
+            if any(g[0] == 'lock' for g in self.guards):
+                raise Bad(at, 'yield does not go into lock: nobody knows when it goes on')
+            if s[2]:
+                put(f'*({c_of(self.yields)} *)cs_slot() = {self.to(self.x(s[2], self.yields), self.yields, s[2][1]).c};')
+            put('if (cs_yield()) {' if s[2] else '{'), self.leave(out, deep + 1, ()), put(' return; }')
+        elif k == 'lock':
+            v = self.x(s[2])
+            if v.t is None or value(v.t) or v.t in ('string', 'Mood', 'null', 'void', 'never') or v.t[0] == 'ctl':
+                raise Bad(s[2][1], f'lock goes by an object, not by {self.a(v.t)}. As in: object mine = new object();')
+            self.n += 1
+            o = f'cs_o{self.n}'
+            put(f'{{ void *{o} = (void *){v.c}; cs_lock({o}, HERE);')
+            self.guards.append(('lock', o))
+            self.inner(s[3], out, deep + 1)
+            self.guards.pop()
+            put(f'cs_unlock({o}); }}')
+        elif k == 'label':
+            put(f'{self.labels[-1][s[2]][0]}: __attribute__((unused));')
+        elif k == 'goto':
+            if s[2]:
+                to = next((l[s[2]] for l in reversed(self.labels) if s[2] in l), None)
+                if not to:
+                    raise Bad(at, f'there is no {s[2]}: in this method, or it is inside of other {{ }}')
+            else:
+                if not self.cases:
+                    raise Bad(at, 'goto case only goes inside a switch')
+                t, all_, depth = self.cases[-1]
+                c = self.to(self.x(s[3], t), t, s[3][1]).c if s[3] else None
+                if c not in all_:
+                    raise Bad(at, 'this case is not in the switch' if s[3] else 'this switch has no default')
+                to = all_[c], depth
+            put('{'), self.leave(out, deep + 1, to[1]), put(f'goto {to[0]}; }}')
         elif k in ('do_', 'throws'):
             e = s[2]
             if e[0] not in ('call', 'set', 'step', 'new', 'await', 'maybe', 'throw'):
@@ -1677,14 +2286,20 @@ class Unit:
         elif k == 'switch':
             v = self.x(s[2])
             words, seen = v.t in ('string', 'Mood'), []
-            if not words and v.t not in ('int', 'long', 'char', 'byte') and v.t[0] != 'enum':
+            if not words and v.t not in WHOLE and v.t[0] != 'enum':
                 raise Bad(s[2][1], f'switch goes by a string, a whole number or an enum, not by {self.a(v.t)}')
             i = len(out)
             put('')
+            jumps = {}
+            if holds([b for _, b in s[3]], 'goto'):
+                self.n += 1
+                for j, (l, l_at) in enumerate((l, l and l[1]) for labels, _ in s[3] for l in labels):
+                    jumps[self.to(self.x(l, v.t), v.t, l_at).c if l else None] = f'cs_c{self.n}_{j}'
+            self.cases.append((v.t, jumps, len(self.guards)))
             for labels, body in s[3]:
                 for l in labels:
                     if l is None:
-                        put('default:')
+                        put('default:' + (f' {jumps[None]}: __attribute__((unused));' if jumps else ''))
                         continue
                     c = self.to(self.x(l, v.t), v.t, l[1])
                     if words and c.plain is None or not words and l[0] not in ('num', 'char', 'dot', 'one'):
@@ -1692,10 +2307,11 @@ class Unit:
                     if c.c in seen:
                         raise Bad(l[1], 'this case is there twice')
                     seen.append(c.c)
-                    put(f'case {len(seen) - 1}:' if words else f'case {c.c}:')
+                    put((f'case {len(seen) - 1}:' if words else f'case {c.c}:') + (f' {jumps[c.c]}: __attribute__((unused));' if jumps else ''))
                 self.guards.append(('switch',))
                 put('{'), self.scopes.append({}), self.lines(body, out, deep + 1), self.scopes.pop(), put('}')
                 self.guards.pop()
+            self.cases.pop()
             self.n += 1
             out[i] = tab + (f'{{ const char *cs_w{self.n} = {v.c}; switch (' + ' : '.join(f'cs_same(cs_w{self.n}, {c}) ? {j}' for j, c in enumerate(seen)) + (' : ' if seen else '') + '-1) {' if words else f'switch ({v.c}) {{')
             put('}}' if words else '}')
@@ -1731,7 +2347,7 @@ class Unit:
             if t == 'null':
                 raise Bad(s[2][1], 'from null no type can be seen')
             v = self.to(v, t, s[2][1])
-            if not self.into_task and not any(g[0] in ('try', 'last') for g in self.guards):
+            if not self.into_task and not any(g[0] in ('try', 'last', 'rows', 'lock') for g in self.guards):
                 return put(f'return {v.c};')
             self.n += 1
             r = f'cs_r{self.n}'
@@ -1774,7 +2390,41 @@ class Unit:
                 put(f'cs_trying = cs_f{n}.up;'), self.inner(last, out, deep + 1)
                 put(f'}} else {{ void *cs_x{n} = cs_f{n}.caught;'), self.inner(last, out, deep + 1), put(f'cs_again(cs_x{n}); }} }}')
 
+    def apart(self, to, v, at, out, deep, put):
+        """The parts of a tuple, of a KeyValuePair, or of what has a Deconstruct, each to its own place."""
+        t, line, just = v.t, f'#line {at[0]} "{self.name}.cs"', put
+        put = lambda c: (out.append(line), just(c))
+        if t[0] == 'tuple':
+            parts = [V(f'{v.c}.i{k + 1}', x) for k, x in enumerate(t[1:])]
+        elif t[0] == 'pair':
+            self.holes.append(v)
+            parts = [self.x_dot(('dot', at, ('hole', at), n), at, None) for n in ('Key', 'Value')]
+            self.holes.pop()
+        elif t[0] in ('class', 'struct') and (f := next((f for f in self.w.funcs(t[1], 'Deconstruct') if len(f['takes']) == len(to) and all(h == 'out' for h in f['how'])), None)):
+            parts = []
+            for _, x, _ in f['takes']:
+                self.n += 1
+                put(f'{c_of(x)} cs_v{self.n} = {none_of(x)};')
+                self.scopes[-1][f'cs_v{self.n}'] = x, f'cs_v{self.n}'
+                parts.append(V(f'cs_v{self.n}', x))
+            put(f'(void){self.call([f], [("out", at, None, p.c) for p in parts], at, v).c};')
+        else:
+            raise Bad(at, f'{self.a(t)} cannot be taken apart')
+        if len(parts) != len(to):
+            raise Bad(at, f'there are {len(parts)} parts, but {len(to)} places for them')
+        for x, p in zip(to, parts):
+            if x[0] == 'many':
+                self.apart(x[2], p, x[1], out, deep, just)
+            elif x[0] == 'new':
+                want = p.t if x[2] == 'var' else self.type(x[2], x[1])
+                put(self.declare(x[3], want, x[1], self.to(p, want, x[1]).c) + f' (void){self.scopes[-1][x[3]][1]};')
+            elif x[0] == 'old':
+                self.holes.append(p)
+                put(f'(void){self.x_set(("set", x[1], "", x[2], ("hole", x[1])), x[1], False).c};')
+                self.holes.pop()
+
     def loop(self, s, out, deep):
+        out.append('\t' * (deep + 1) + 'CS_TICK;')
         self.guards.append(('loop',))
         self.inner(s, out, deep + 1)
         self.guards.pop()
@@ -1790,30 +2440,63 @@ class Unit:
             return V(f'cs_pairs(OK(CsDict, {v.c}))', ('seq', ('pair', *v.t[1:])), True)
         if k == 'class' and (f := self.w.field(v.t[1], 'Items')) and f[0].u is self.w.own:   # Stack, Queue, HashSet, a group
             return V(f'OK(struct {self.w.info(v.t[1]).c}, {v.c})->Items', ('seq', f[1][0][1]), v.busy)
+        if k in ('class', 'struct') and (f := next((f for f in self.w.funcs(v.t[1], 'GetEnumerator') if not f['takes'] and f['gives'][0] == 'it'), None)):
+            of = f['gives'][1]
+            return V('' if at is None else f'cs_lazy({self.thunk(f, v, (), f["gives"], at).c}, sizeof({c_of(of)}), 1)', ('seq', of), True)
 
     def each(self, s, out, deep, put):
-        _, at, t, n, e, body = s
+        _, at, t, n, e, body, later = s
         v = self.x(e)
         self.n += 1
+        if v.t and later != (v.t[0] == 'flow'):
+            raise Bad(e[1], f'await foreach goes through an IAsyncEnumerable<...>, not through {self.a(v.t)}' if later else f'this comes piece by piece, so write await foreach')
+        if later and not self.runs:
+            raise Bad(at, 'await only goes inside an async method: write async before it')
+        if v.t and v.t[0] in ('class', 'struct') and not self.rows(v, at) and (f := next(iter(self.w.funcs(v.t[1], 'GetEnumerator')), None)) and f['gives'][0] in ('class', 'struct'):   # one that counts by itself
+            it = 'name', at, f'cs_it{self.n}'
+            return self.s(('block', at, [('local', at, 'var', [(it[2], ('call', at, ('dot', at, e, 'GetEnumerator'), [], []), at)]), ('while', at, ('call', at, ('dot', at, it, 'MoveNext'), [], []), ('block', at, [('local', at, t, [(n, ('dot', at, it, 'Current'), at)]), body], at))], at), out, deep)
         l, i = f'cs_l{self.n}', f'cs_i{self.n}'
         if v.t == 'string':
             of, head, get, many = 'char', f'Str {l} = {v.c};', lambda c: f'cs_letter({l}, {i}, HERE)', f'cs_length({l})'
         elif v.t[0] == 'dict':
             of, head, get, many = ('pair', *v.t[1:]), f'CsDict *{l} = OK(CsDict, {v.c});', lambda c: f'(CsPair){{{l}, {i}}}', f'{l}->keys->n'
-        elif r := self.rows(v, at):
+        elif r := v if later else self.rows(v, at):
             of, head, get = r.t[1], f'CsList *{l} = {r.c};', lambda c: f'*({c} *)cs_at({l}, {i}, sizeof({c}), HERE)'
             many = f'cs_len({l}, HERE)'
         else:
             raise Bad(e[1], f'foreach goes through a list, an array, a Dictionary or a string, not {self.a(v.t)}')
         want = of if t == 'var' else self.type(t, at)
         self.scopes.append({})
+        if v.t[0] != 'dict' and v.t != 'string' and r.t[0] in ('seq', 'flow'):   # worked out on the way, maybe
+            w = f'cs_r{self.n}'
+            x = self.to(V(f'(*({c_of(of)} *){w}.now)', of), want, at)
+            put(f'{{ CsRow {w}; cs_begin(&{w}, {r.c}, sizeof({c_of(of)}), HERE); while ({"cs_pull_later" if later else "cs_next"}(&{w}, HERE)) {{ {self.declare(n, want, at, x.c)} (void){self.scopes[-1][n][1]};')
+            self.guards.append(('rows', w))
+            self.loop(body, out, deep)
+            self.guards.pop(), self.scopes.pop()
+            return put(f'}} cs_end(&{w}); }}')
         x = self.to(V(get(c_of(of)), of), want, at)
         put(f'{{ {head} for (int {i} = 0; {i} < {many}; {i}++) {{ {self.declare(n, want, at, x.c)} (void){self.scopes[-1][n][1]};')
         self.loop(body, out, deep), put('}}')
         self.scopes.pop()
 
     # ---- turning one type into another
-    def to(self, v, t, at):
+    def goes(self, v, t):
+        """Whether a number goes into another kind of number without a word."""
+        return v.t == t or t in INTO[v.t].split() or v.k is not None and t in WHOLE - {'char'} and (v.t == 'int' or v.t == 'long' and t == 'ulong') and LEAST[t] <= v.k <= MOST[t]
+
+    def can(self, v, t, at):
+        try:
+            return bool(self.to(v, t, at, False))
+        except Bad:
+            return False
+
+    def lay(self, v):
+        """({ T x = v; ... }): a place for a value, and what comes before it."""
+        self.n += 1
+        return f'cs_v{self.n}', f'{c_of(v.t)} cs_v{self.n} = {v.c}; '
+
+    def to(self, v, t, at, own_ways=True):
         a = v.t
         if a is None or t is None:
             raise Bad(at, 'the line that makes this has an error')
@@ -1821,25 +2504,35 @@ class Unit:
             return v
         if a == 'never':
             return V(f'({{ {v.c}; ({c_of(t)}){{0}}; }})', t, True)
-        if a in NUMBERS and t in NUMBERS and (NUMBERS[a] < NUMBERS[t] or t == 'byte' and re.fullmatch(r'\d+', v.c) and int(v.c) < 256):
-            return V(f'(({c_of(t)}){v.c})', t, v.busy)
+        if a in NUMBERS and t in NUMBERS and self.goes(v, t):
+            return V(f'(({c_of(t)}){v.c})', t, v.busy, k=v.k)
         if a == 'null' and not value(t) and t != 'Mood':
             return V('NULL', t)
         if t[0] == 'opt':
-            v = self.to(v, t[1], at)
-            return V(f'({c_of(t)})cs_some(&({c_of(t[1])}){{{v.c}}}, sizeof({c_of(t[1])}))', t, True)
-        if t == 'object' and a not in ('void', 'null'):
+            v = self.to(v, t[1], at, own_ways)
+            p, head = self.lay(v)
+            return V(f'({{ {head}({c_of(t)})cs_some(&{p}, sizeof {p}); }})', t, True)
+        if t[0] == a[0] == 'tuple' and len(t) == len(a):
+            p, head = self.lay(v)
+            parts = [self.to(V(f'{p}.i{k + 1}', x), y, at, own_ways).c for k, (x, y) in enumerate(zip(a[1:], t[1:]))]
+            return V(f'({{ {head}({c_of(t)}){{{", ".join(parts)}}}; }})', t, True)
+        if t == 'object' and a not in ('void', 'null') or a[0] == 'struct' and t[0] == 'class' and self.w.isa(a[1], t[1]):
             if a[0] == 'class':
                 return V(f'(void *){v.c}', t, v.busy)
+            p, head = self.lay(v)
             if a[0] == 'opt':
-                raise Bad(at, f'{self.a(a)} as an object: not in Studio\'s C#. Use .Value')
-            return V(f'cs_box(&{self.w.box(a)}, &({c_of(a)}){{{v.c}}}, sizeof({c_of(a)}))', t, True)
+                return V(f'({{ {head}{p} ? {self.to(V(f"(*{p})", a[1]), t, at).c} : NULL; }})', t, True)
+            if t != 'object':
+                self.w.want(self.w.info(t[1]))
+            return V(f'({{ {head}({c_of(t)})cs_box(&{self.w.box(a)}, &{p}, sizeof {p}); }})', t, True)
         if a[0] == t[0] == 'class' and self.w.isa(a[1], t[1]):
             self.w.want(self.w.info(t[1]))
             return V(f'CS_THIS(struct {self.w.info(t[1]).c}, {v.c})', t, v.busy)
         if t[0] == 'seq' and (r := self.rows(v, at)):
             if r.t[1] == t[1] or r.t[1][0] == t[1][0] == 'class' and self.w.isa(r.t[1][1], t[1][1]):
                 return V(r.c, t, r.busy)
+        if t[0] == 'list' and a[0] == 'seq' and a[1] == t[1]:   # it is worked out here, once
+            return V(f'cs_copy({v.c}, sizeof({c_of(t[1])}), HERE)', t, True)
         if a[0] == t[0] == 'fn' and len(a[1]) == len(t[1]) and all(c_of(x) == c_of(y) for x, y in zip([*a[1], a[2]], [*t[1], t[2]])):
             return V(v.c, t, v.busy)
         if a[0] == 'task' and t == ('task', 'void'):
@@ -1848,22 +2541,42 @@ class Unit:
             if t == 'Mood' and v.plain is not None and v.plain not in P.FACES:
                 raise Bad(at, f'there is no mood "{v.plain}". There are: ' + ', '.join(P.FACES))
             return V(v.c, t, v.busy, plain=v.plain)
+        if own_ways and (r := self.own_way(v, t, at, 'op_implicit')):
+            return r
         if a in NUMBERS and t in NUMBERS:
-            raise Bad(at, f'{self.a(a)} does not simply go into {self.a(t)}: something may get lost. Write ({t}) before it')
+            raise Bad(at, f'{self.a(a)} does not simply go into {self.a(t)}: something may get lost. Write ({t}) before it' if v.k is None else f'{v.k} does not go into {self.a(t)}, which holds {LEAST[t]} to {MOST[t]}')
         if a[0] == 'task':
             raise Bad(at, f'here belongs {self.a(t)}, not {self.a(a)}. Write await before it')
         extra = '. Write .ToString() behind it' if t == 'string' and a != 'void' else f'. {t}.Parse(...) makes one of it' if a == 'string' and t in NUMBERS else '. A bool is true or false' if t == 'bool' else '. Write .Value behind it, or ?? and what it is when there is nothing' if a == ('opt', t) else '. Write .ToList() behind it' if t[0] == 'list' and a[0] in ('seq', 'arr') and a[1] == t[1] else '. Write .ToArray() behind it' if t[0] == 'arr' and a[0] in ('seq', 'list') and a[1] == t[1] else f'. Write ({shown(t)}) before it' if a == 'object' or a[0] == t[0] == 'class' and self.w.isa(t[1], a[1]) else ''
         raise Bad(at, f'here belongs {self.a(t)}, not {self.a(a)}' + extra)
 
+    def own_way(self, v, t, at, *which):
+        """public static implicit operator Money(int cents): from one type into another, written by the user."""
+        for x in (v.t, t):
+            for i in self.w.chain(x[1]) if x[0] in ('class', 'struct') else ():
+                for n, fs in i.funcs.items():
+                    if n.startswith(which) and fs[0]['takes'] and (fs[0]['gives'] == t or t in NUMBERS and fs[0]['gives'] in NUMBERS and t in INTO[fs[0]['gives']].split()) and self.can(v, fs[0]['takes'][0][1], at):
+                        return self.to(self.call(fs, [v], at), t, at, False)
+
     def text(self, v, at, how=''):
         t = v.t
         if how:
+            if t in ('sbyte', 'short') and how[0] in 'xX':
+                v, t = V(f'(({c_of("byte" if t == "sbyte" else "ushort")}){v.c})', 'int', v.busy), 'int'
+            if t == 'ulong':
+                return V(f'cs_fmt_ulong({v.c}, {c_text(how)})', 'string', v.busy)
+            if t in WHOLE and t != 'char':
+                t = 'int'
+            if t == 'float':
+                t = 'double'
             if t[0] == 'opt':
                 self.n += 1
                 p = f'cs_v{self.n}'
                 return V(f'({{ {c_of(t)}{p} = {v.c}; {p} ? {self.text(V(f"(*{p})", t[1]), at, how).c} : ""; }})', 'string', True)
-            if t in ('int', 'long', 'byte'):
+            if t == 'int':
                 return V(f'cs_fmt_int({v.c}, {c_text(how)})', 'string', v.busy)
+            if t[0] in ('class', 'struct') and any(len(f['takes']) == 1 and f['takes'][0][1] == 'string' for f in self.w.funcs(t[1], 'ToString')):
+                return self.call(self.w.funcs(t[1], 'ToString'), [V(c_text(how), 'string', plain=how)], at, v)
             if t == 'double':
                 return V(f'cs_fmt({v.c}, {c_text(how)})', 'string', v.busy)
             if t == 'DateTime':
@@ -1881,8 +2594,16 @@ class Unit:
             return V(f'cs_text({v.c})', 'string', v.busy)
         if t == 'TimeSpan':
             return V(f'cs_span({v.c})', 'string', v.busy)
-        if t in ('int', 'long', 'double', 'char', 'byte'):
-            return V(f'cs_{ {"int": "int", "byte": "int", "long": "int", "double": "num", "char": "char"}[t]}({v.c})', 'string', v.busy)
+        if t in NUMBERS:
+            return V(f'cs_{ {"double": "num", "char": "char", "float": "float", "ulong": "ulong"}.get(t, "int")}({v.c})', 'string', v.busy)
+        if t[0] == 'tuple':   # (1, two)
+            p, head = self.lay(v)
+            parts = [x for k, y in enumerate(t[1:]) for x in (V('", "' if k else '"("', 'string', plain=', ' if k else '('), self.text(V(f'{p}.i{k + 1}', y), at))] + [V('")"', 'string', plain=')')]
+            return V(f'({{ {head}{self.join(parts).c}; }})', 'string', True)
+        if t[0] == 'struct':
+            if fs := [f for f in self.w.funcs(t[1], 'ToString') if not f['takes']]:
+                return self.call(fs, [], at, v)
+            return V(c_text(t[1]), 'string')
         if t == 'bool':
             return V(f'({v.c} ? "True" : "False")', 'string', v.busy)
         if t == 'DateTime':
@@ -1923,8 +2644,15 @@ class Unit:
             if not f[1] and not v:
                 raise Bad(at, f'{n} belongs to one {i.n}, not to all of them')
             self.w.want(i)
+            if f[0][0] == 'struct' and n in i.autos:   # a property gives a copy
+                i.autos.discard(n)
+                r = self.dot(key, v, n, at)
+                i.autos.add(n)
+                return self.a_copy(r)
             if f[1]:
                 return V(f'{i.c}_{n}', f[0], store='lv')
+            if v.t[0] == 'struct':
+                return V(f'cs_this->{cn(n)}' if v.c == '(*cs_this)' else f'({v.c}).{cn(n)}', f[0], v.busy, v.store if v.store == 'lv' else None)
             return V(f'cs_this->{cn(n)}' if v.c == 'cs_this' else f'OK(struct {self.w.info(v.t[1]).c}, {v.c})->{cn(n)}', f[0], v.busy, 'lv')
         get, put = self.w.funcs(key, f'get_{n}'), self.w.funcs(key, f'set_{n}')
         if get or put:
@@ -1935,6 +2663,13 @@ class Unit:
             if put:
                 r.store = lambda c: self.run(put[0], [V(c, r.t)], at, v).c
             return r
+
+    def a_copy(self, r):
+        """What a property or a List gives of a struct: a copy of it. It can only be set as a whole."""
+        if r.t[0] == 'struct' and r.store == 'lv':
+            c = getattr(r, 'adds', r.c)
+            r.store = lambda x: f'(void)({c} = {x})'
+        return r
 
     def members(self, key):
         return [n.removeprefix('get_') for i in self.w.chain(key) for n in [*i.fields, *i.funcs] if n != i.n and not n.startswith('set_')]
@@ -1958,7 +2693,9 @@ class Unit:
     def x_num(self, e, at, want):
         if want == 'double' and e[2] == 'int':
             return V(e[3] + '.0' if e[3][:2].lower() != '0x' else f'(double){e[3]}', 'double')
-        return V(e[3] + ('ll' if e[2] == 'long' else ''), e[2])
+        if e[2] not in WHOLE:
+            return V(e[3] + 'f' * (e[2] == 'float'), e[2])
+        return V(e[3] + {'uint': 'u', 'long': 'll', 'ulong': 'ull'}.get(e[2], ''), e[2], k=int(e[3], 0))
 
     def x_str(self, e, at, want):
         return V(c_text(e[2]), 'string', plain=e[2])
@@ -1976,10 +2713,13 @@ class Unit:
         if self.me:
             if self.static:
                 raise Bad(at, 'a static method has no this')
-            return V('cs_this', ('class', self.me))
+            return self.this()
         if self.form:
             return V(self.name, 'Form')
         raise Bad(at, 'there is no this here')
+
+    def this(self):
+        return V('(*cs_this)', ('struct', self.me), store='lv') if 'struct' in self.w.info(self.me).m[5] else V('cs_this', ('class', self.me))
 
     def x_base(self, e, at, want):
         i = self.me and not self.static and self.w.info(self.me)
@@ -2025,6 +2765,8 @@ class Unit:
         v = self.x(e[2])
         if not self.runs:
             raise Bad(at, 'await only goes inside an async method: write async before it, as in async void button1_click(...)')
+        if any(g[0] == 'lock' for g in self.guards):
+            raise Bad(at, 'await does not go into lock: everybody else would stand still. Do the waiting before it')
         if v.t is None or v.t[0] != 'task':
             raise Bad(e[2][1], f'await waits for a Task, not for {self.a(v.t)}')
         c = f'cs_await({v.c}, HERE)'
@@ -2045,6 +2787,10 @@ class Unit:
             return f'!({self.fits(v, p[2])})'
         if k in ('and', 'or'):
             return f'({self.fits(v, p[2])} {"&&" if k == "and" else "||"} {self.fits(v, p[3])})'
+        if k == 'each':   # (0, > 5)
+            if v.t[0] != 'tuple' or len(v.t) != len(p[2]) + 1:
+                raise Bad(at, f'{self.a(v.t)} does not have {len(p[2])} parts')
+            return '(' + ' && '.join(self.fits(V(f'{v.c}.i{j + 1}', t), q) for j, (t, q) in enumerate(zip(v.t[1:], p[2]))) + ')'
         self.holes.append(v)
         try:
             if k == 'fixed':
@@ -2068,7 +2814,9 @@ class Unit:
             return ('1' if value(t) else f'{v.c} != NULL'), v.c
         if v.t == ('opt', t):
             return f'{v.c} != NULL', f'*{v.c}'
-        if v.t == 'object' or v.t[0] == t[0] == 'class':
+        if v.t == 'object' or v.t[0] == 'class' and t[0] in ('class', 'struct'):
+            if t[0] == 'struct' and v.t != 'object' and not self.w.isa(t[1], v.t[1]):
+                raise Bad(at, f'{self.a(v.t)} is never {self.a(t)}')
             if t[0] == 'class':
                 i = self.w.info(t[1])
                 self.w.want(i)
@@ -2100,7 +2848,7 @@ class Unit:
             r = self.x(x, want)
             self.scopes[-2].update(self.scopes.pop())
             ways.append((c, r, x[1]))
-            if r.t not in ('never', 'null') and (not t or t in NUMBERS and r.t in NUMBERS and NUMBERS[r.t] > NUMBERS[t]) and want is None:
+            if r.t not in ('never', 'null') and (not t or t in NUMBERS and r.t in NUMBERS and not self.goes(r, t)) and want is None:
                 t = r.t
         if not t:
             raise Bad(at, 'from this no type can be seen')
@@ -2146,7 +2894,7 @@ class Unit:
                 still = f[1][1] if f else get[0]['static']
                 if not still and self.static:
                     raise Bad(at, f'{n} belongs to one {self.me}, and a static method has none')
-                return self.dot(self.me, None if still else V('cs_this', ('class', self.me)), n, at)
+                return self.dot(self.me, None if still else self.this(), n, at)
         if v := self.mine(n, at):
             return v
         if n in self.controls:
@@ -2157,10 +2905,14 @@ class Unit:
             return V(o, ('ctl', 'orcinus'))
         if n == 'Controls' and self.form:
             return V(f'cs_controls({self.name})', ('list', ('ctl', None)), True)
+        if low(n) in FORM_FIELDS and self.name in self.w.project.forms and n not in self.funcs:
+            return V(f'{self.name}->{FORM_FIELDS[low(n)][0]}', FORM_FIELDS[low(n)][1], store='lv')
         if fs := self.w.funcs(self.me, n) if self.me else [] or self.funcs.get(n):
             if want and want[0] == 'fn':
                 return self.fn_value(e, want[1], want[2])
             raise Bad(at, f'{n} is a method: call it with {n}()')
+        if s := self.of_statics(n, False):
+            return self.x_dot(('dot', at, ('name', at, s), n), at, want)
         every = [*self.fields, *self.funcs, *self.controls, *self.w.project.forms, *[x for s in self.scopes for x in s], *(self.members(self.me) if self.me else [])]
         near = next((x for x in every if x.lower() == n.lower()), None)
         if near:
@@ -2198,6 +2950,21 @@ class Unit:
                 out.append({**f, 'c': c})
         return out
 
+    def of_statics(self, n, call):
+        """The class whose n is meant when only n is written: using static Math; Sqrt(2)."""
+        for s, at in self.statics:
+            if s in self.w.enums:
+                there = n in self.w.enums[s] and not call
+            elif s in self.w.classes:
+                there = self.w.funcs(s, n) or self.w.funcs(s, f'get_{n}') or self.w.field(s, n)
+            elif s in ('Math', 'Console', 'File', 'Convert', 'Color', 'Environment'):
+                there = (self.has_call(s, n) or (s, n) in (('Console', 'Write'), ('Console', 'WriteLine'))) if call else (s, n) in (('Math', 'PI'), ('Math', 'E'))
+            else:
+                self.bad(at, f'using static: there is no type {s}')
+                continue
+            if there:
+                return s
+
     def static_of(self, e):
         """The type a name stands for: Math, Song, Color..., or None when it is a value."""
         if e[0] == 'dot':   # Orcinus.Mood
@@ -2211,12 +2978,15 @@ class Unit:
             return n
         if n in self.fields or n in self.controls or self.me and self.w.field(self.me, n):
             return None
-        return n if n in ('Task', 'TimeSpan', 'Comparer', 'Math', 'Console', 'Array', 'MessageBox', 'DateTime', 'Random', 'Convert', 'Color', 'File', *BASIC) or low(n) == 'mood' or low(n) in BY_NAME and n[0].isupper() else None
+        n = BASIC.get(n, n)
+        return n if n in ('MathF', 'Environment', 'Task', 'TimeSpan', 'Comparer', 'Math', 'Console', 'Array', 'MessageBox', 'DateTime', 'Random', 'Convert', 'Color', 'File', *BASIC) or low(n) == 'mood' or low(n) in BY_NAME and n[0].isupper() else None
 
     def x_dot(self, e, at, want):
         n = e[3]
         if s := self.static_of(e[2]):
             if s in self.w.enums:
+                if s == 'Orientation':   # Orientation.l is as good as Orientation.L
+                    n = next((k for k in self.w.enums[s] if k.lower() == n.lower()), n)
                 if n not in self.w.enums[s]:
                     raise Bad(at, f'{s} has no {n}. It has ' + ', '.join(self.w.enums[s]))
                 return V(str(self.w.enums[s][n]), ('enum', s))
@@ -2230,13 +3000,21 @@ class Unit:
                 if n.lower() not in P.FACES:
                     raise Bad(at, f'there is no mood {n}. There are: ' + ', '.join(f.title() for f in P.FACES))
                 return V(c_text(n.lower()), 'Mood', plain=n.lower())
-            fixed = {('Math', 'PI'): ('M_PI', 'double'), ('Math', 'E'): ('M_E', 'double'), ('int', 'MaxValue'): ('INT_MAX', 'int'), ('int', 'MinValue'): ('INT_MIN', 'int'), ('long', 'MaxValue'): ('LLONG_MAX', 'long'), ('double', 'MaxValue'): ('1.7976931348623157e308', 'double'), ('DateTime', 'Today'): ('cs_today()', 'DateTime'), ('TimeSpan', 'Zero'): ('0', 'TimeSpan'), ('byte', 'MaxValue'): ('255', 'int'), ('double', 'NaN'): ('NAN', 'double'), ('double', 'PositiveInfinity'): ('INFINITY', 'double'), ('long', 'MinValue'): ('LLONG_MIN', 'long'), ('double', 'MinValue'): ('-1.7976931348623157e308', 'double'), ('Task', 'CompletedTask'): ('cs_delay(0)', ('task', 'void')), ('DateTime', 'Now'): ('(long long)time(NULL)', 'DateTime'), ('string', 'Empty'): ('""', 'string'),
+            if s in WHOLE and s != 'char' and n in ('MaxValue', 'MinValue'):
+                k = (MOST if n == 'MaxValue' else LEAST)[s]
+                return V(in_c(k, s), s, k=k)
+            fixed = {('Math', 'PI'): ('M_PI', 'double'), ('Math', 'E'): ('M_E', 'double'), ('MathF', 'PI'): ('((float)M_PI)', 'float'), ('float', 'MaxValue'): ('3.4028234663852886e38f', 'float'), ('float', 'MinValue'): ('-3.4028234663852886e38f', 'float'), ('float', 'NaN'): ('((float)NAN)', 'float'), ('float', 'PositiveInfinity'): ('((float)INFINITY)', 'float'), ('double', 'NegativeInfinity'): ('-INFINITY', 'double'), ('double', 'Epsilon'): ('4.9406564584124654e-324', 'double'), ('double', 'MaxValue'): ('1.7976931348623157e308', 'double'), ('DateTime', 'Today'): ('cs_today()', 'DateTime'), ('TimeSpan', 'Zero'): ('0', 'TimeSpan'), ('double', 'NaN'): ('NAN', 'double'), ('double', 'PositiveInfinity'): ('INFINITY', 'double'), ('double', 'MinValue'): ('-1.7976931348623157e308', 'double'), ('Task', 'CompletedTask'): ('cs_delay(0)', ('task', 'void')), ('DateTime', 'Now'): ('(long long)time(NULL)', 'DateTime'), ('string', 'Empty'): ('""', 'string'), ('Environment', 'NewLine'): (r'"\n"', 'string'),
                      ('Color', 'White'): ('(int)rgb(255, 255, 255)', 'int'), ('Color', 'Black'): ('(int)rgb(0, 0, 0)', 'int'), ('Color', 'Gray'): ('(int)rgb(128, 128, 128)', 'int'), ('Color', 'Red'): ('(int)rgb(229, 20, 0)', 'int'), ('Color', 'Green'): ('(int)rgb(96, 169, 23)', 'int'), ('Color', 'Blue'): ('(int)rgb(27, 161, 226)', 'int')}
             if v := fixed.get((s, n)):
                 return V(*v)
             raise Bad(at, f'{s} has no {n}' + (' without (...)' if self.has_call(s, n) else ''))
         v = self.x(e[2])
         t = v.t
+        if t[0] == 'tuple':
+            k = t.names.index(n) + 1 if n in getattr(t, 'names', ()) else int(n[4:]) if re.fullmatch(r'Item[1-9]\d*', n) else 0
+            if not 0 < k < len(t):
+                raise Bad(at, f'{shown(t)} has no {n}. It has ' + ', '.join(x or f'Item{j + 1}' for j, x in enumerate(t.names)))
+            return V(f'({v.c}).i{k}', t[k], v.busy, v.store if v.store == 'lv' else None)
         if t == 'Form':
             if n in self.w.project.forms:
                 return V(n, 'Form')
@@ -2250,6 +3028,8 @@ class Unit:
                 return V(f'cs_controls({v.c})', ('list', ('ctl', None)), True)
             if low(n) in ('w', 'h', 'width', 'height'):
                 return V(f'{v.c}->{low(n)[0]}', 'int')
+            if low(n) in FORM_FIELDS:
+                return V(f'{v.c}->{FORM_FIELDS[low(n)][0]}', FORM_FIELDS[low(n)][1], store='lv')
             if v.c == self.name and (r := self.mine(n, at)):
                 return r
             if v.c == self.name and n in self.funcs and want and want[0] == 'fn':
@@ -2259,7 +3039,7 @@ class Unit:
             raise Bad(at, f'{v.c} has no {n}')
         if t[0] == 'ctl':
             return self.part(v, n, at)
-        if t[0] == 'class':
+        if t[0] in ('class', 'struct'):
             if r := self.dot(t[1], v, n, at):
                 return r
             if self.w.funcs(t[1], n):
@@ -2279,10 +3059,23 @@ class Unit:
         if t == 'DateTime' and n in ('DayOfWeek', 'DayOfYear', 'Date'):
             return V(f'cs_date_part({v.c}, {6 if n == "DayOfWeek" else 7})', ('enum', 'DayOfWeek') if n == 'DayOfWeek' else 'int', v.busy) if n != 'Date' else V(f'cs_day({v.c})', 'DateTime', v.busy)
         if t[0] == 'task':
+            c = f'OK(CsTask, {v.c})'
+            if n == 'IsCompleted':
+                return V(f'({c}->done != 0)', 'bool', v.busy)
+            if n in ('IsFaulted', 'IsCanceled', 'IsCompletedSuccessfully', 'Exception'):
+                i, x = self.w.info('OperationCanceledException'), self.w.info('Exception')
+                self.w.want(i), self.w.want(x)
+                return V(f'({{ CsTask *cs_t = {c}; ' + {'IsCompletedSuccessfully': 'cs_t->done && !cs_t->ex', 'IsCanceled': f'cs_t->ex && cs_isa(cs_t->ex, &{i.c}_is)', 'IsFaulted': f'cs_t->ex && !cs_isa(cs_t->ex, &{i.c}_is)', 'Exception': f'CS_THIS(struct {x.c}, cs_t->ex)'}[n] + '; })', ('class', 'Exception') if n == 'Exception' else 'bool', True)
+            if n == 'Result' and t[1] != 'void':
+                return V(f'(*({c_of(t[1])} *)cs_wait({v.c}, HERE))', t[1], True)
             raise Bad(at, f'{n} of a Task: write await before it, then it is there')
         l = n.lower()
         if t in ('string', 'Mood') and l == 'length':
             return V(f'cs_length({v.c})', 'int', v.busy)
+        if t[0] == 'seq' and l in ('count', 'length'):
+            return V(f'cs_len(cs_full({v.c}), HERE)', 'int', True)
+        if t[0] == 'it' and n == 'Current':
+            return V(f'(*({c_of(t[1])} *)cs_now(OK(CsRow, {v.c}), HERE))', t[1], v.busy)
         if t[0] in ('arr', 'list') and l == ('length' if t[0] == 'arr' else 'count'):
             return V(f'cs_len({v.c}, HERE)', 'int', v.busy)
         if t[0] == 'items' and l == 'count':
@@ -2292,11 +3085,14 @@ class Unit:
         if t[0] == 'dict' and l == 'values':
             return V(f'OK(CsDict, {v.c})->vals', ('list', t[2]), v.busy)
         if t[0] == 'dict' and l == 'keys':
-            if t[1] not in ('string', 'long'):
-                raise Bad(at, 'Keys: go through the Dictionary itself: foreach (var p in it) ... p.Key')
-            return V(f'OK(CsDict, {v.c})->keys', ('list', t[1]), v.busy)
+            how = self.keyed(t[1], at)
+            if how == 'number' and t[1] != 'long':
+                return self.call(self.w.funcs('Linq', 'KeysOf'), [v], at)
+            return V(f'OK(CsDict, {v.c})->{"real" if how == "sign" else "keys"}', ('list', t[1]), v.busy)
         if t[0] == 'pair' and l in ('key', 'value'):
             c = f'({v.c})'
+            if l == 'key' and self.keyed(t[1], at) == 'sign':
+                return V(f'(({c_of(t[1])} *){c}.d->real->v)[{c}.i]', t[1])
             return V(f'({c_of(t[1])})(({"Str" if t[1] == "string" else "long long"} *){c}.d->keys->v)[{c}.i]', t[1]) if l == 'key' else V(f'(({c_of(t[2])} *){c}.d->vals->v)[{c}.i]', t[2])
         if t == 'DateTime' and l in (parts := ['year', 'month', 'day', 'hour', 'minute', 'second']):
             return V(f'cs_date_part({v.c}, {parts.index(l)})', 'int', v.busy)
@@ -2336,15 +3132,24 @@ class Unit:
             return V(f'(*({c_of(t[1])} *)' + self.order([v, *i], lambda c: f'cs_cell({", ".join(c)}, sizeof({c_of(t[1])}), HERE)') + ')', t[1], v.busy or any(x.busy for x in i), 'lv')
         if t[0] == 'class' and (r := self.rows(v, at)):
             v, t = r, r.t
+        if t[0] in ('class', 'struct') and (self.w.funcs(t[1], 'get_this') or self.w.funcs(t[1], 'set_this')):
+            get, put, args = self.w.funcs(t[1], 'get_this'), self.w.funcs(t[1], 'set_this'), e[3:]
+            r = self.call(get, args, at, v) if get else V(None, put[0]['takes'][-1][1])
+            if put:
+                r.store = lambda c: self.call(put, [*args, V(c, r.t)], at, v).c
+            return r
         if t[0] == 'dict':
             i = self.to(self.x(e[3], t[1]), t[1], e[3][1])
-            c = lambda add: self.order([v, i], lambda c: f'({c_of(t[2])} *)cs_val({c[0]}, {self.key(t, c[1])}, sizeof({c_of(t[2])}), {add}, HERE)')
+            c = lambda add: self.order([v, i], lambda c: f'({c_of(t[2])} *)' + self.slot(t, c[0], c[1], add))
             r = V(f'(*{c(0)})', t[2], v.busy or i.busy, 'lv')
             r.adds = f'(*{c(1)})'
-            return r
+            return self.a_copy(r)
         i = self.to(self.x(e[3], 'int'), 'int', e[3][1])
+        if t[0] == 'seq':
+            v = V(f'cs_full({v.c})', t, v.busy)
         if t[0] in ('arr', 'list', 'seq'):
-            return V(f'(*({c_of(t[1])} *)' + self.order([v, i], lambda c: f'cs_at({c[0]}, {c[1]}, sizeof({c_of(t[1])}), HERE)') + ')', t[1], v.busy or i.busy, 'lv')
+            r = V(f'(*({c_of(t[1])} *)' + self.order([v, i], lambda c: f'cs_at({c[0]}, {c[1]}, sizeof({c_of(t[1])}), HERE)') + ')', t[1], v.busy or i.busy, 'lv')
+            return r if t[0] == 'arr' else self.a_copy(r)
         if t in ('string', 'Mood'):
             return V(self.order([v, i], lambda c: f'cs_letter({c[0]}, {c[1]}, HERE)'), 'char', v.busy or i.busy)
         if t[0] == 'items':
@@ -2352,17 +3157,95 @@ class Unit:
         raise Bad(at, f'{self.a(t)} has no rows, so no [ ]')
 
     def key(self, t, c):
-        return f'{c}, 0' if t[1] == 'string' else f'NULL, {c}'
+        how = self.keyed(t[1], (1, 1))
+        return f'{c}, 0' if how == 'word' else f'{self.sign(V(c, t[1]), (1, 1))}, 0' if how == 'sign' else f'NULL, {c}' if value(t[1]) else f'NULL, (long long)(size_t){c}'
+
+    def slot(self, t, d, k, add):
+        """Where the value of a key lies in a Dictionary. add: 1 new when it is not there, 2 it must not be there."""
+        size = f'sizeof({c_of(t[2])})'
+        if self.keyed(t[1], (1, 1)) != 'sign':
+            return f'cs_val({d}, {self.key(t, k)}, {size}, {add}, HERE)'
+        self.n += 1
+        p, q, w = f'cs_k{self.n}', f'cs_d{self.n}', f'cs_w{self.n}'
+        return f'({{ CsDict *{q} = {d}; {c_of(t[1])} {p} = {k}; void *{w} = cs_val({q}, {self.key(t, p)}, {size}, {add}, HERE); ' + (f'cs_real({q}, &{p}, sizeof {p}); ' if add else '') + f'{w}; }})'
+
+    def sign(self, v, at):
+        """A text that is the same for two values that are the same: that is how a tuple or a struct is looked for."""
+        t = v.t
+        if t == 'string':
+            return f'cs_sign({v.c})'
+        if t in WHOLE or t in ('bool', 'DateTime') or t[0] == 'enum':
+            return f'cs_int((long long){v.c})'
+        if t in ('double', 'float', 'TimeSpan'):
+            return f'cs_num({v.c})'
+        if t[0] == 'opt':
+            p, head = self.lay(v)
+            return f'({{ {head}{p} ? {self.sign(V(f"(*{p})", t[1]), at)} : "-"; }})'
+        if t[0] in ('tuple', 'struct') or t[0] == 'class' and t[1].startswith('Anonymous_'):
+            p, head = self.lay(v)
+            parts = [V(f'{p}.i{k + 1}', x) for k, x in enumerate(t[1:])] if t[0] == 'tuple' else [V(f'{p}{"." if t[0] == "struct" else "->"}{cn(n)}', f[0]) for n, f in self.w.info(t[1]).fields.items() if not f[1]]
+            c = f'cs_cat({len(parts) * 2 + (not parts)}, ' + ', '.join(f'{self.sign(x, at)}, ","' for x in parts) + ('""' if not parts else '') + ')'
+            return f'({{ {head}{c if t[0] != "class" else f"{p} ? {c} : " + chr(34) * 2}; }})'
+        if value(t) or t in ('void', 'null', 'never'):
+            raise Bad(at, f'{self.a(t)} cannot be compared')
+        return f'cs_int((long long)(size_t){v.c})'
+
+    def same(self, a, b, at):
+        """Whether two values are the same, as Equals says it."""
+        t = a.t
+        ab, heads = [], ''
+        for v in (a, b):
+            p, head = self.lay(v)
+            ab.append(V(p, v.t))
+            heads += head
+        x, y = ab
+        wrap = lambda c: V(f'({{ {heads}{c}; }})', 'bool', True)
+        if t[0] == b.t[0] == 'tuple':
+            if len(t) != len(b.t):
+                raise Bad(at, f'{shown(t)} cannot be compared with {shown(b.t)}')
+            return wrap('(' + ' && '.join(self.same(V(f'{x.c}.i{k}', t[k]), V(f'{y.c}.i{k}', b.t[k]), at).c for k in range(1, len(t))) + ')')
+        if t[0] in ('class', 'struct') and (fs := [f for f in self.w.funcs(t[1], 'Equals') if len(f['takes']) == 1 and not f['static'] and self.can(b, f['takes'][0][1], at)]):
+            c = self.call(fs, [y], at, V(x.c, t, store='lv')).c
+            return wrap(c if t[0] == 'struct' else f'({x.c} == {y.c} || ({x.c} && {c}))')
+        if t[0] == 'struct' and b.t == t:
+            fs = [(cn(n), f[0]) for n, f in self.w.info(t[1]).fields.items() if not f[1]]
+            return wrap('(' + (' && '.join(self.same(V(f'{x.c}.{n}', f), V(f'{y.c}.{n}', f), at).c for n, f in fs) or '1') + ')')
+        if t[0] == 'opt' and b.t == t:
+            return wrap(f'({x.c} == {y.c} || ({x.c} && {y.c} && {self.same(V(f"(*{x.c})", t[1]), V(f"(*{y.c})", t[1]), at).c}))')
+        if t == b.t == 'object':
+            return wrap(f'cs_alike({x.c}, {y.c})')
+        if t[0] == b.t[0] == 'pair':
+            return wrap(f'({x.c}.d == {y.c}.d && {x.c}.i == {y.c}.i)')
+        return wrap(self.pair(at, '==', x, y).c)
+
+    def user_op(self, op, vs, at):
+        """public static Point operator +(Point a, Point b), when it fits."""
+        n, fs = f'op_{OPERATORS[op]}{len(vs)}', []
+        for v in vs:
+            if v.t and v.t[0] in ('class', 'struct'):
+                fs += [f for f in self.w.funcs(v.t[1], n) if not any(f is g for g in fs)]
+        fs = [f for f in fs if all(self.can(v, t, at) or self.own_way(v, t, at, 'op_implicit') for v, (_, t, _) in zip(vs, f['takes']))]
+        return self.call(fs, vs, at) if fs else None
 
     def x_one(self, e, at, want):
+        if e[2] == '-' and e[3][0] == 'num' and e[3][2] in ('uint', 'ulong') and int(e[3][3], 0) in (1 << 31, 1 << 63):
+            t = 'int' if e[3][2] == 'uint' else 'long'
+            return V(in_c(LEAST[t], t), t, k=LEAST[t])
         op, v = e[2], self.x(e[3], want)
+        if v.t and v.t[0] in ('class', 'struct') and (r := self.user_op(op, [v], at)):
+            return r
         if op == '!':
             if v.t != 'bool':
                 raise Bad(at, f'! goes before true or false, not before {self.a(v.t)}')
             return V(f'!({v.c})', 'bool', v.busy)
-        if v.t not in NUMBERS or op == '~' and v.t == 'double':
+        if v.t not in NUMBERS or op == '~' and v.t not in WHOLE:
             raise Bad(at, f'{op} goes before a number, not before {self.a(v.t)}')
-        return V(f'({op}{v.c})' if v.c[0] not in '+-' else f'({op}({v.c}))', 'int' if v.t in ('char', 'byte') else v.t, v.busy)
+        t = 'int' if NUMBERS[v.t] < 1 else v.t
+        if op == '-' and t in ('uint', 'ulong'):
+            if t == 'ulong':
+                raise Bad(at, 'a ulong is never below 0. Write (long) before it')
+            v, t = V(f'((long long){v.c})', 'long', v.busy, k=v.k), 'long'
+        return V(f'({op}{v.c})' if v.c[0] not in '+-' else f'({op}({v.c}))', t, v.busy, k=None if v.k is None else -v.k if op == '-' else v.k if op == '+' else ~v.k if LEAST[t] else None)
 
     def x_two(self, e, at, want):
         op = e[2]
@@ -2374,9 +3257,18 @@ class Unit:
                 raise Bad(x[1], 'the line that makes this has an error')
             if v.t == 'void':
                 raise Bad(x[1], 'this gives nothing back')
-            if v.t[0] == 'task':
+            if v.t[0] == 'task' and not (op in ('==', '!=') and {a.t[0], b.t[0]} <= {'task', 'null'} | ({'n'} if 'null' in (a.t, b.t) else set())):
                 raise Bad(x[1], 'await is missing before this')
         two = lambda x, y, make: self.order([x, y], make)
+        if op in OPERATORS and (a.t[0] in ('class', 'struct') or b.t[0] in ('class', 'struct')):
+            if r := self.user_op(op, [a, b], at):
+                return r
+            if 'struct' in (a.t[0], b.t[0]) and not (op == '+' and 'string' in (a.t, b.t)) and 'opt' not in (a.t[0], b.t[0]):
+                s = a.t if a.t[0] == 'struct' else b.t
+                raise Bad(at, f'{s[1]} has no {op} for this. Write one in it: public static {"bool" if op in ("==", "!=", "<", ">", "<=", ">=") else s[1]} operator {op}({shown(a.t)} a, {shown(b.t)} b)' + (', or use .Equals()' if op in ('==', '!=') else ''))
+        if op in ('==', '!=') and a.t[0] == b.t[0] == 'tuple':
+            r = self.same(a, b, at)
+            return r if op == '==' else V(f'!{r.c}', 'bool', True)
         if op in ('&&', '||'):
             for v, x in ((a, e[3]), (b, e[4])):
                 if v.t != 'bool':
@@ -2412,9 +3304,11 @@ class Unit:
             del self.holes[-2:]
             head = f'({{ {c_of(a.t)} cs_v{n - 1} = {a.c}; {c_of(b.t)} cs_v{n} = {b.c}; '
             if r.t == 'bool':
-                both = f'({" && ".join(there)} && {r.c})' + (f' || (!{there[0]} && !{there[1]})' if op == '==' and len(there) == 2 else '')
-                return V(head + (f'!({" && ".join(there)} && {self.pair(at, "==", h1, h2).c}' + (f' || (!{there[0]} && !{there[1]})' if len(there) == 2 else '') + '); })' if op == '!=' else both + '; })'), 'bool', True)
+                all_ = f'({" && ".join(there)} && {r.c})' + (f' || (!{there[0]} && !{there[1]})' if op == '==' and len(there) == 2 else '')
+                return V(head + (f'!({" && ".join(there)} && {self.pair(at, "==", h1, h2).c}' + (f' || (!{there[0]} && !{there[1]})' if len(there) == 2 else '') + '); })' if op == '!=' else all_ + '; })'), 'bool', True)
             return V(head + f'{" && ".join(there)} ? {self.to(r, ("opt", r.t), at).c} : NULL; }})', ('opt', r.t), True)
+        if op in ('==', '!=') and a.t[0] == b.t[0] == 'task':
+            return V(self.order([a, b], lambda c: f'((void *){c[0]} {op} (void *){c[1]})'), 'bool', a.busy or b.busy)
         if op in ('==', '!='):
             if {a.t, b.t} <= {'string', 'Mood', 'null'} and a.t != b.t or a.t == b.t and a.t in ('string', 'Mood'):
                 for v, o in ((a, b), (b, a)):
@@ -2431,6 +3325,8 @@ class Unit:
                         raise Bad(at, f'{self.a(a.t)} cannot be compared with {self.a(b.t)}')
             if 'pair' in (a.t[0], b.t[0]):
                 raise Bad(at, 'compare their Key or their Value')
+            if a.t in NUMBERS and a.t != b.t:
+                a, b = self.level(a, b, op, at)
             return V('(' + two(a, b, lambda c: f'{c[0]} {op} (void *){c[1]}' if a.t[0] == b.t[0] == 'class' and a.t != b.t else f'{c[0]} {op} {c[1]}') + ')', 'bool', busy)
         if op in ('&', '|', '^') and a.t == b.t == 'bool':
             return V('(' + two(a, b, lambda c: f'{c[0]} {op} {c[1]}') + ')', 'bool', busy)
@@ -2445,20 +3341,33 @@ class Unit:
         if a.t not in NUMBERS or b.t not in NUMBERS:
             raise Bad(at, f'{op} does not go with {self.a(a.t)} and {self.a(b.t)}')
         if op in ('<', '>', '<=', '>='):
+            a, b = self.level(a, b, op, at)
             return V('(' + two(a, b, lambda c: f'{c[0]} {op} {c[1]}') + ')', 'bool', busy)
-        t = max(a.t, b.t, 'int', key=NUMBERS.get)
-        if op in ('&', '|', '^', '<<', '>>') and t == 'double':
+        if op in ('&', '|', '^', '<<', '>>') and not {a.t, b.t} <= WHOLE:
             raise Bad(at, f'{op} is for whole numbers')
+        k = None if a.k is None or b.k is None else a.k + b.k if op == '+' else a.k - b.k if op == '-' else a.k * b.k if op == '*' else a.k & b.k if op == '&' else a.k | b.k if op == '|' else a.k << b.k if op == '<<' and 0 <= b.k < 31 else None
         if op in ('<<', '>>'):
-            t = 'int' if a.t in ('char', 'byte') else a.t
-        if op == '/' and t != 'double' and re.fullmatch(r'0(ll)?', b.c) or op == '%' and re.fullmatch(r'0(ll)?', b.c):
+            t = 'int' if NUMBERS[a.t] < 1 else a.t
+            most = 63 if t[-4:] == 'long' else 31
+            by = lambda c: c if b.k is not None and 0 <= b.k <= most else f'({c} & {most})'
+            return V('(' + two(a, b, lambda c: f'{c[0]} {op} {by(c[1])}') + ')', t, busy, k=k if k is not None and LEAST[t] <= k <= MOST[t] else None)
+        if b.k == 0 and op in '/%' and a.t in WHOLE:
             raise Bad(at, 'nothing can be divided by 0')
-        if op == '%' and t == 'double':
-            return V(two(a, b, lambda c: f'fmod({c[0]}, {c[1]})'), t, busy)
-        if op in '/%' and t != 'double' and not re.fullmatch(r'\d+(ll)?', b.c):   # on the phone dividing by 0 would silently be 0
-            b = V(f'({c_of(b.t)})cs_nz({b.c}, HERE)', b.t, True)
-        a, b = (self.to(v, t, at) if v.t in NUMBERS and NUMBERS[v.t] < NUMBERS[t] and t != 'int' else v for v in (a, b))
-        return V('(' + two(a, b, lambda c: f'{c[0]} {op} {c[1]}') + ')', t, busy)
+        zero = op in '/%' and b.k is None   # on the phone dividing by 0 would silently be 0
+        a, b = self.level(a, b, op, at)
+        t = both(a, b)
+        if op == '%' and t not in WHOLE:
+            return V(two(a, b, lambda c: f'fmod{"f" * (t == "float")}({c[0]}, {c[1]})'), t, busy)
+        if zero and t in WHOLE:
+            b = V(f'({c_of(b.t)})cs_nz((long long){b.c}, HERE)', b.t, True)
+        return V('(' + two(a, b, lambda c: f'{c[0]} {op} {c[1]}') + ')', t, busy or b.busy, k=k if k is not None and t in WHOLE and LEAST[t] <= k <= MOST[t] else None)
+
+    def level(self, a, b, op, at):
+        """Two numbers as the one type they are calculated in."""
+        t = both(a, b)
+        if not t:
+            raise Bad(at, f'{op} does not go with a ulong and something that can be below 0. Write (ulong) or (long) before one of them')
+        return [v if v.t == t or t == 'int' else V(f'(({c_of(t)}){v.c})', t, v.busy, k=v.k) for v in (a, b)]
 
     def pair(self, at, op, a, b):
         self.holes += [a, b]
@@ -2474,7 +3383,10 @@ class Unit:
     def x_pick(self, e, at, want):
         q, a, b = self.yes(e[2]), self.x(e[3], want), self.x(e[4], want)
         if a.t in NUMBERS and b.t in NUMBERS:
-            t = max(a.t, b.t, key=NUMBERS.get)
+            t = want if want in NUMBERS and self.goes(a, want) and self.goes(b, want) else b.t if self.goes(a, b.t) else a.t if self.goes(b, a.t) else both(a, b)
+            if not t:
+                raise Bad(at, f'{self.a(a.t)} or {self.a(b.t)}: which of them? Write one of the two types before the other, in ( )')
+            return V(f'({q.c} ? {self.cast(a, t).c} : {self.cast(b, t).c})', t, q.busy or a.busy or b.busy)
         else:
             t = want if want and want not in ('void', 'object') else b.t if a.t in ('null', 'never') else a.t
             if t and value(t) and 'null' in (a.t, b.t):
@@ -2484,9 +3396,16 @@ class Unit:
         a, b = self.to(a, t, e[3][1]), self.to(b, t, e[4][1])
         return V(f'({q.c} ? {a.c} : {b.c})', t, q.busy or a.busy or b.busy)
 
+    def cast(self, v, t):
+        return v if v.t == t else V(f'(({c_of(t)}){v.c})', t, v.busy, k=v.k)
+
     def x_cast(self, e, at, want):
         t = self.type(e[2], at)
-        v = self.x(e[3], t if t[0] in ('fn', 'opt') else None)
+        v = self.x(e[3], t if t[0] in ('fn', 'opt', 'tuple') else None)
+        if v.t and v.t != t and 'object' not in (v.t, t) and (t[0] in ('class', 'struct') or v.t[0] in ('class', 'struct')) and (r := self.own_way(v, t, at, 'op_explicit', 'op_implicit') or v.t[0] in ('class', 'struct') and t in NUMBERS and next((V(f'(({c_of(t)}){x.c})', t, True) for n in NUMBERS if (x := self.own_way(v, n, at, 'op_explicit', 'op_implicit'))), None)):
+            return r
+        if t[0] == 'struct' and v.t and v.t[0] == 'class' and self.w.isa(t[1], v.t[1]):
+            v = V(v.c, 'object', v.busy)
         if t[0] == 'opt' and v.t in NUMBERS and t[1] in NUMBERS:
             return self.to(V(f'(({c_of(t[1])})({v.c}))', t[1], v.busy), t, at)
         if v.t and v.t[0] == 'opt' and t in NUMBERS:
@@ -2512,7 +3431,7 @@ class Unit:
             return self.closure(e, tuple(self.type(t, at) for t in e[4]), None)
         raise Bad(at, 'what goes into this => ? Say it: Func<int, int> f = x => x * 2, or (int x) => x * 2' if not want else f'here belongs {self.a(want)}, not a =>')
 
-    def closure(self, e, takes, gives, task=False):
+    def closure(self, e, takes, gives, task=False, yields=None):
         """A => becomes a function of its own. cs_e are the boxes of what it uses from around it."""
         _, at, names, body, types = e
         if len(names) == 2 and len(takes) == 1 and takes[0][0] == 'ctl':   # (sender, args) =>
@@ -2521,7 +3440,10 @@ class Unit:
             raise Bad(at, f'this => is called with {len(takes) or "nothing"}, not with {len(names) or "nothing"}')
         self.n += 1
         n, me = self.n, self.me and not self.static
-        keep = self.scopes, self.frame, self.gives, self.guards, self.ends, self.caught, self.catching, self.slow, self.into_task, self.runs, self.holes, self.early
+        whole = me and 'struct' in self.w.info(self.me).m[5]   # a => in a struct takes a copy of it along
+        keep = self.scopes, self.frame, self.gives, self.guards, self.ends, self.caught, self.catching, self.slow, self.into_task, self.runs, self.holes, self.early, self.yields, self.labels, self.cases
+        fresh = [n for n in self.scopes[0] if n in set(self.names_in(body))] if yields else ()   # a body with yield starts each time with what it was given
+        self.yields, self.labels, self.cases = yields, [], []
         frame = self.frame = Frame(self.scopes, self.frame)
         self.scopes, self.guards, self.ends, self.caught, self.catching, self.slow, self.early = [{}], [], '', self.used_later(body), [], False, []
         self.gives = gives
@@ -2544,6 +3466,9 @@ class Unit:
             elif x:
                 self.scopes[0][x] = t, c
         self.scopes.append({})
+        for x in fresh:
+            v = self.x_name(('name', at, x), at, None)
+            out.append('\t' + self.declare(x, v.t, at, v.c) + f' (void){self.scopes[-1][x][1]};')
         try:
             self.lines(body[2], out, 1)
             r = self.gives if self.gives is not None else 'void'
@@ -2551,15 +3476,15 @@ class Unit:
                 raise Bad(body[3], f'this => has to return a value here: {shown(r)}')
             slow = self.slow
         finally:
-            self.scopes, self.frame, self.gives, self.guards, self.ends, self.caught, self.catching, self.slow, self.into_task, self.runs, self.holes, self.early = keep
+            self.scopes, self.frame, self.gives, self.guards, self.ends, self.caught, self.catching, self.slow, self.into_task, self.runs, self.holes, self.early, self.yields, self.labels, self.cases = keep
         text = '\n'.join(out)
-        head = '' if not task or r == 'void' else '\tCsTask *cs_mine = cs_self();\n'
+        head = '' if not task or r == 'void' else '\tCsTask *cs_mine __attribute__((unused)) = cs_self();\n'
         if me and 'cs_this' in text:
             c = self.w.info(self.me).c
             head += f'\tstruct {c} *cs_this = cs_e[0];\n'
         uses = bool(frame.caps) or 'cs_this = cs_e[0]' in head
         self.lifted.append((('__attribute__((optimize("O0"))) ' if slow else '') + f'static {"void" if task else c_of(r)} cs_fn{n}({", ".join(["void **cs_e __attribute__((unused))", *args])})\n{{\n{head}{text}\n}}\n'))
-        v = V(f'cs_fn(cs_fn{n}, ' + (', '.join([str(1 + len(frame.caps)), '(void *)' + ('cs_this' if 'cs_this = cs_e[0]' in head else '0'), *(f'(void *){c}' for c in frame.caps)]) if uses else '0') + ')', ('fn', tuple(takes), r), True)
+        v = V(f'cs_fn(cs_fn{n}, ' + (', '.join([str(1 + len(frame.caps)), '(void *)' + ('cs_some(cs_this, sizeof *cs_this)' if whole and 'cs_this = cs_e[0]' in head else 'cs_this' if 'cs_this = cs_e[0]' in head else '0'), *(f'(void *){c}' for c in frame.caps)]) if uses else '0') + ')', ('fn', tuple(takes), r), True)
         v.bare = None if uses else f'cs_fn{n}'
         return v
 
@@ -2585,10 +3510,13 @@ class Unit:
                     vs.append(V('NULL', t))
                 elif d is None:
                     raise Bad(at, f'{f["n"]} is called with {len(takes) or "nothing"} here, but it takes {len(f["takes"])}')
-            c = self.run(f, vs, at, V(f'CS_THIS(struct {f["owner"].c}, cs_o)', ('class', f['owner'].key)) if on else None)
+            c = self.run(f, vs, at, V(f'CS_THIS(struct {f["owner"].c}, cs_o)', ('class', f['owner'].key)) if on else None, bool(on) and on.t[0] == 'struct')
             r = c.c if gives == 'void' else self.to(c, gives, at).c
             self.lifted.append(f'static {c_of(gives)} cs_fn{n}({", ".join(["void *cs_o __attribute__((unused))", *(f"{c_of(t)} cs_a{i} __attribute__((unused))" for i, t in enumerate(takes))])})\n{{\n\t{"(void)" if gives == "void" else "return "}{r};\n}}\n')
             self.thunks[key] = f'cs_fn{n}'
+        if on and on.t[0] == 'struct':
+            p, head = self.lay(on)
+            on = V(f'({{ {head}cs_some(&{p}, sizeof {p}); }})', on.t)
         v = V(f'cs_bind({self.thunks[key]}, {on.c if on else 0})', ('fn', tuple(takes), gives), True)
         v.bare = None if on else self.thunks[key]
         return v
@@ -2602,7 +3530,7 @@ class Unit:
         if e[0] == 'name' and not self.local(e[2]):
             n = e[2]
             if self.me and not self.w.field(self.me, n) and (fs := self.w.funcs(self.me, n)):
-                on = None if fs[0]['static'] else V('cs_this', ('class', self.me))
+                on = None if fs[0]['static'] else self.this()
             elif n not in self.fields:
                 fs = self.funcs.get(n, [])
                 if not fs and (g := functions().get(low(n))) and not self.mine(n, at):   # one of Studio's: Toast
@@ -2618,7 +3546,7 @@ class Unit:
                 v = self.x(e[2])
                 if v.t == 'Form' and v.c == self.name:
                     fs = self.funcs.get(e[3], [])
-                elif v.t and v.t[0] == 'class' and not self.w.field(v.t[1], e[3]):
+                elif v.t and v.t[0] in ('class', 'struct') and not self.w.field(v.t[1], e[3]):
                     fs, on = self.w.funcs(v.t[1], e[3]), v
         if fs:
             if len(fs) > 1:
@@ -2653,6 +3581,13 @@ class Unit:
         return V(f'cs_list({n.c}, sizeof({c_of(t)}), HERE)', ('arr', t), n.busy)
 
     def x_newlist(self, e, at, want):
+        if (e[2] or want or ' ')[0] == 'grid':   # { { 1, 2 }, { 3, 4 } }
+            t = self.type(e[2], at) if e[2] else want
+            rows = [x[3] if x[0] == 'newlist' and x[2] is None else None for x in e[3]]
+            if None in rows or len({len(x) for x in rows}) > 1:
+                raise Bad(at, 'every row of this has to be in { } and as long as the others')
+            v = self.x(('newlist', at, None, [x for r in rows for x in r]), ('arr', t[1])) if rows and rows[0] else V(f'cs_list(0, sizeof({c_of(t[1])}), HERE)', ('arr', t[1]))
+            return V(f'({{ CsList *cs_g = {v.c}; cs_g->wide = {len(rows[0]) if rows else 0}; cs_g; }})', t, True)
         t = self.type(e[2], at) if e[2] else want if want and want[0] in ('arr', 'list', 'seq') else None
         if e[2] and t[0] == 'class' and self.w.funcs(t[1], 'Add'):   # new HashSet<int> { 1, 2 }
             self.n += 1
@@ -2669,7 +3604,10 @@ class Unit:
         if not t:
             if not vs:
                 raise Bad(at, 'an empty { }: of what? Say the type, as in new int[] { }')
-            t = 'arr', max((v.t for v in vs), key=lambda x: NUMBERS.get(x, 0) if isinstance(x, str) else 0)
+            t = vs[0]
+            for v in vs[1:]:
+                t = V(t.c, x) if t.t in NUMBERS and v.t in NUMBERS and (x := both(t, v)) and not (t.t == v.t) else v if t.t == 'null' or v.t[0] == t.t[0] == 'class' and self.w.isa(t.t[1], v.t[1]) else t
+            t = 'arr', t.t
         self.n += 1
         l, c = f'cs_v{self.n}', c_of(t[1])
         return V(f'({{ CsList *{l} = cs_list({len(vs)}, sizeof({c}), HERE); ' + ''.join(f'(({c} *){l}->v)[{i}] = {self.to(v, t[1], at if isinstance(x, V) else x[1]).c}; ' for i, (v, x) in enumerate(zip(vs, e[3]))) + f'{l}; }})', t, any(v.busy for v in vs))
@@ -2685,24 +3623,28 @@ class Unit:
             if e[3] and t == 'Mood':
                 return self.to(self.x(e[3][0]), 'Mood', e[3][0][1])
             return V('"calm"', 'Mood', plain='calm') if t == 'Mood' else V('0', 'Random')
+        if t == 'object' and not e[3]:
+            return V('cs_box(&cs_object, "", 0)', t, True)
         if t[0] == 'list':
             if e[3]:
                 a = self.x(e[3][0])
                 if r := a.t not in NUMBERS and self.to(a, ('seq', t[1]), e[3][0][1]):   # a copy
-                    return V(f'({{ CsList *cs_a = OK(CsList, {r.c}), *cs_b = cs_list(cs_a->n, sizeof({c_of(t[1])}), HERE); if (cs_a->n) memcpy(cs_b->v, cs_a->v, (size_t)cs_a->n * sizeof({c_of(t[1])})); cs_b; }})', t, True)
+                    return V(f'cs_copy({r.c}, sizeof({c_of(t[1])}), HERE)', t, True)
             return V(f'cs_list(0, sizeof({c_of(t[1])}), HERE)', t)
         if t[0] == 'dict':
             self.n += 1
-            d = f'cs_v{self.n}'
+            d, words = f'cs_v{self.n}', int(self.keyed(t[1], at) != 'number')
+            if e[3] and self.x(e[3][0]).t == t:
+                return self.call(self.w.funcs('Linq', 'CopyOf'), [self.x(e[3][0])], at)
             if not e[4]:
-                return V(f'cs_dict({int(t[1] == "string")})', t)
+                return V(f'cs_dict({words})', t)
             sets = ''
             for key, x in e[4]:
                 if isinstance(key, str):
                     raise Bad(at, 'a Dictionary is filled like this: { ["one"] = 1, ["two"] = 2 }')
                 kc = self.to(self.x(key, t[1]), t[1], key[1])
-                sets += f'*({c_of(t[2])} *)cs_val({d}, {self.key(t, kc.c)}, sizeof({c_of(t[2])}), 1, HERE) = {self.to(self.x(x, t[2]), t[2], x[1]).c}; '
-            return V(f'({{ CsDict *{d} = cs_dict({int(t[1] == "string")}); {sets}{d}; }})', t, True)
+                sets += f'*({c_of(t[2])} *){self.slot(t, d, kc.c, 1)} = {self.to(self.x(x, t[2]), t[2], x[1]).c}; '
+            return V(f'({{ CsDict *{d} = cs_dict({words}); {sets}{d}; }})', t, True)
         if t == 'TimeSpan':
             vs = [self.to(self.x(a), 'int', a[1]).c for a in e[3]]
             if len(vs) in (3, 4):
@@ -2712,40 +3654,86 @@ class Unit:
             return V(self.order(vs, lambda c: f'cs_time({", ".join(c + ["0"] * (6 - len(c)))})'), t, True)
         if t[0] == 'fn' and len(e[3]) == 1:   # new EventHandler(x)
             return self.fn_value(e[3][0], t[1], t[2])
-        if t[0] != 'class':
+        if t[0] not in ('class', 'struct'):
+            if t in VALUES and not e[3] and not e[4]:
+                return V(none_of(t), t)
             raise Bad(at, f'{"A control is put on the form in the designer, not made with new" if t[0] == "ctl" or t == "Form" else "new does not go with " + shown(t)}')
         i = self.w.info(t[1])
         if i.face or i.abstract or 'static' in i.m[5]:
             raise Bad(at, f'{i.n} is {"an interface" if i.face else "abstract" if i.abstract else "static"}, so there is never a new one' + ('' if 'static' in i.m[5] else ' of it. Make one of a class that extends it'))
         self.w.want(i)
         self.n += 1
-        o = f'cs_v{self.n}'
-        made = self.make_up(t[1], e[3], at, o)
+        o, whole = f'cs_v{self.n}', t[0] == 'struct'
+        made = self.make_up(t[1], e[3], at, '&' + o if whole else o)
         sets = f'{made.c}; ' if made else ''
+        if whole:
+            sets = f'{i.c}__init(&{o}); ' * bool(made) + sets
         for key, x in e[4] or []:
-            r = isinstance(key, str) and self.dot(t[1], V(o, t), key, x[1])
+            r = isinstance(key, str) and self.dot(t[1], V(o, t, store='lv'), key, x[1])
+            if not isinstance(key, str) and self.w.funcs(t[1], 'set_this'):
+                sets += self.call(self.w.funcs(t[1], 'set_this'), [key, x], at, V(o, t, store='lv')).c + '; '
+                continue
             if not r or not r.store:
                 raise Bad(x[1], f'{i.n} has no {key if isinstance(key, str) else "[ ]"}')
             c = self.to(self.x(x, r.t), r.t, x[1]).c
             sets += f'{r.c} = {c}; ' if r.store == 'lv' else f'{r.store(c)}; '
+        if whole:
+            return V(f'({{ {c_of(t)} {o} = {{0}}; {sets}{o}; }})' if sets else f'({c_of(t)}){{0}}', t, bool(sets))
         return V(f'({{ {c_of(t)}{o} = {i.c}__new(); {sets}{o}; }})' if sets else f'{i.c}__new()', t, True)
 
+    def x_tuple(self, e, at, want):
+        """(1, "two"), with names or without."""
+        of = e[2]
+        ts = want[1:] if want and want[0] == 'tuple' and len(want) == len(of) + 1 else None
+        vs = []
+        for k, (n, x) in enumerate(of):
+            v = self.x(x, ts[k] if ts else None)
+            v = self.to(v, ts[k], x[1]) if ts else v
+            if v.t in ('null', 'void', 'never', None):
+                raise Bad(x[1], f'from {self.a(v.t)} no type can be seen')
+            vs.append(v)
+        names = [n if [m for m, _ in of].count(n) == 1 else None for n, _ in of]
+        t = want if ts and any(want.names) else self.tuple_of([v.t for v in vs], names)
+        return V(self.order(vs, lambda c: f'({c_of(t)}){{{", ".join(c)}}}'), t, any(v.busy for v in vs))
+
+    def x_anon(self, e, at, want):
+        vs = [self.x(x) for _, x in e[2]]
+        for v, (_, x) in zip(vs, e[2]):
+            if v.t in ('null', 'void', 'never', None):
+                raise Bad(x[1], f'from {self.a(v.t)} no type can be seen')
+        if len({n for n, _ in e[2]}) < len(vs):
+            raise Bad(at, 'the same name is there twice')
+        t = 'class', self.w.of(self.w.anon([n for n, _ in e[2]]), [v.t for v in vs])
+        i = self.w.info(t[1])
+        self.w.want(i)
+        self.n += 1
+        o = f'cs_v{self.n}'
+        return V(f'({{ {c_of(t)}{o} = {i.c}__new(); ' + ' '.join(f'{o}->{cn(n)} = {v.c};' for (n, _), v in zip(e[2], vs)) + f' {o}; }})', t, True)
+
     # ---- setting
-    EVENTS = {low(v): k for k, v in P.EVENTS.items() if k not in ('load', 'close')}
+    EVENTS = {low(v): k for k, v in P.EVENTS.items() if k not in P.FORM_EVENTS}
+    FORM_EVENTS = {low(P.EVENTS[k]): k for k in P.FORM_EVENTS}
+    ANY_EVENT = {**P.EVENT_ALSO, **FORM_EVENTS, **EVENTS}
 
     def x_set(self, e, at, unused):
         op, where = e[2], e[3]
-        if op in ('+', '-', '') and where[0] == 'dot' and low(where[3]) in self.EVENTS and not self.static_of(where[2]):
-            v = self.x(where[2])
+        if op in ('+', '-', '') and where[0] == 'dot' and low(where[3]) in self.ANY_EVENT and not self.static_of(where[2]):
+            v, which = self.x(where[2]), self.ANY_EVENT[low(where[3])]
+            if v.t == 'Form' and which in P.FORM_EVENTS:
+                self.w.events.add('form ' + which)
+                return V(f'cs_on((Control *)(void *){v.c}, offsetof(Form, on_{which}), {self.fn_value(e[4], (v.t,), "void").c}, {({"+": 1, "-": -1, "": 0})[op]})', 'void', True)
             if v.t[0] == 'ctl':
-                if v.t[1] and self.EVENTS[low(where[3])] not in P.KINDS[v.t[1]][3]:
-                    raise Bad(at, f'{shown(v.t)} has no event {where[3]}')
-                which = self.EVENTS[low(where[3])]
+                if v.t[1] == 'textbox' and which == 'click':   # what HitEnter was called before
+                    which = 'enter'
+                has = P.KINDS[v.t[1]][3] if v.t[1] else which
+                if which not in has:
+                    raise Bad(at, f'{shown(v.t)} has no event {where[3]}. It has ' + (', '.join(P.EVENTS[k] for k in has) or 'none'))
                 self.w.events.add(which)
                 return V(f'cs_on(OK(Control, {v.c}), offsetof(Control, on_{which}), {self.fn_value(e[4], (v.t,), "void").c}, {({"+": 1, "-": -1, "": 0})[op]})', 'void', True)
         a = self.x(where)
         if a.store is None:
-            raise Bad(at, 'this can only be read, not set')
+            o = where[2] if where[0] == 'dot' else None
+            raise Bad(at, 'this can only be read, not set' + (': it is part of a copy. Take the whole struct into a variable, change it there, and put it back' if o and o[0] in ('at', 'dot', 'call') and self.x(o).t[0] in ('struct', 'tuple') else ''))
         if where[0] == 'at' and hasattr(a, 'adds') and not op:
             a.c = a.adds
         if op == '':
@@ -2761,25 +3749,23 @@ class Unit:
         else:
             self.n += 1
             p = f'cs_p{self.n}'
-            old = V(f'*{p}' if a.store == 'lv' else a.c, a.t)
+            old = V(f'(*{p})' if a.store == 'lv' else a.c, a.t)
             b = self.x(e[4], a.t if a.t and a.t[0] == 'fn' else None)
-            if op in ('/', '%') and a.t in NUMBERS and b.t in NUMBERS and 'double' not in (a.t, b.t) and not re.fullmatch(r'\d+(ll)?', b.c):
-                b = V(f'({c_of(b.t)})cs_nz({b.c}, HERE)', b.t, True)
             if a.t in NUMBERS and b.t in NUMBERS:   # n += 0.5 with an int n is an error in C# too
-                t = max(a.t, b.t, 'int', key=NUMBERS.get)
-                if NUMBERS[t] > max(NUMBERS[a.t], 1):
-                    self.to(V('', t), a.t, e[4][1])
-                r = V(f'fmod({old.c}, {b.c})' if op == '%' and t == 'double' else f'({old.c} {op} {b.c})', a.t)
-                if op in '/%' and re.fullmatch(r'0(ll)?', b.c):
-                    raise Bad(at, 'nothing can be divided by 0')
+                r = self.pair(at, op, old, b)
+                if not self.goes(r, a.t) and not self.goes(b, a.t) and (r.t != 'int' or a.t in ('uint', 'ulong')) and op not in ('<<', '>>'):
+                    self.to(V('', r.t), a.t, e[4][1])
+                r = V(f'(({c_of(a.t)}){r.c})', a.t)
+            elif a.t and b.t and (a.t[0] in ('class', 'struct') or b.t[0] in ('class', 'struct')) and (r := self.user_op(op, [old, b], at)):
+                r = self.to(r, a.t, at)
             elif op == '+' and a.t == 'string':
                 r = self.join([V(old.c, 'string'), self.text(b, e[4][1])])
             elif a.t and a.t[0] == 'fn' and op in '+-':
                 r = V(f'cs_{"plus" if op == "+" else "minus"}({old.c}, {self.to(b, a.t, e[4][1]).c})', a.t)
             elif a.t in ('DateTime', 'TimeSpan') and b.t == 'TimeSpan' and op in '+-':
                 r = V(f'({old.c} {op} {b.c})', a.t)
-            elif a.t == b.t == 'bool' and op in '&|^':
-                r = V(f'({old.c} {op} {b.c})', 'bool')
+            elif a.t == b.t and (a.t == 'bool' or a.t[0] == 'enum') and op in '&|^':
+                r = V(f'({old.c} {op} {b.c})', a.t)
             else:
                 raise Bad(at, f'{op}= does not go with {self.a(a.t)} and {self.a(b.t)}')
             if a.store == 'lv':
@@ -2789,6 +3775,12 @@ class Unit:
 
     def x_step(self, e, at, unused):
         v = self.x(e[3])
+        if v.store and v.t and v.t[0] in ('class', 'struct') and self.w.funcs(v.t[1], f'op_{OPERATORS[e[2]]}1'):
+            self.n += 1
+            o = f'cs_v{self.n}'
+            r = self.user_op(e[2], [V(o, v.t, store='lv')], at)
+            put = f'{v.c} = {r.c}' if v.store == 'lv' else v.store(r.c)
+            return V(f'({{ {c_of(v.t)} {o} = {v.c}; {put}; {v.c if e[4] else o}; }})', v.t, True)
         if not v.store or v.t not in NUMBERS:
             raise Bad(at, f'{e[2]} goes with a number that can be changed')
         if v.store != 'lv':
@@ -2815,7 +3807,7 @@ class Unit:
                 if f['open'] or h == 'params':
                     continue
                 try:
-                    score += 3 if a.t == t else 0 if self.to(a, t, at) and t == 'object' else 2 if a.t in NUMBERS and t in NUMBERS and NUMBERS[t] - NUMBERS[a.t] == 1 else 1
+                    score += 3 if a.t == t else 0 if self.to(a, t, at) and t == 'object' else 3 - (1 + NUMBERS[t] - NUMBERS[a.t] + (t in ('float', 'double')) * 1) / 4 if a.t in NUMBERS and t in NUMBERS else 1
                 except Bad:
                     score = -99
             if f['open']:   # what its T is has to be seen from what is given
@@ -2869,6 +3861,10 @@ class Unit:
                 env[p] = t
             return
         k = p[0]
+        if k == 'tup' and t[0] == 'tuple' and len(p) == len(t) + 1:
+            for x, y in zip(p[2:], t[1:]):
+                self.learn(x, y, tps, env)
+            return
         if k == 'gen':
             n, ps = p[1], p[2:]
             if n in ('IEnumerable', 'IReadOnlyList', 'IReadOnlyCollection'):
@@ -2881,7 +3877,7 @@ class Unit:
             elif t[0] == 'fn':
                 for x, y in zip(ps, [*t[1], t[2]]):
                     self.learn(x, y, tps, env)
-            elif t[0] == 'class':
+            elif t[0] in ('class', 'struct'):
                 for i in [*self.w.chain(t[1]), *map(self.w.info, self.w.faces(t[1]))]:
                     if i.n == n:
                         for x, tp in zip(ps, i.m[6]):
@@ -2907,7 +3903,7 @@ class Unit:
                 rest = args[n:]
                 if len(rest) == 1 and not isinstance(rest[0], V) and rest[0][0] != 'arrow':
                     rest[0] = self.x(rest[0])
-                args[n:] = [V(rest[0].c, ('arr', rest[0].t[1]), rest[0].busy)] if len(rest) == 1 and isinstance(rest[0], V) and rest[0].t and rest[0].t[0] in ('arr', 'list', 'seq') else [('newlist', at, None, rest)]
+                args[n:] = [V(f'cs_full({rest[0].c})' if rest[0].t[0] == 'seq' else rest[0].c, ('arr', rest[0].t[1]), rest[0].busy)] if len(rest) == 1 and isinstance(rest[0], V) and rest[0].t and rest[0].t[0] in ('arr', 'list', 'seq') else [('newlist', at, None, rest)]
         if len(args) > len(ps):
             raise Bad(at, f'{f["n"]} takes {len(ps) or "nothing"}, not {len(args)}')
         for late in (False, True):
@@ -2939,7 +3935,7 @@ class Unit:
                 self.learn(p, v.t, tps, env)
         if missing := [t for t in tps if t not in env]:
             raise Bad(at, f'{f["n"]}: what {missing[0]} is cannot be seen from this. Say it: {f["n"]}<int>(...)')
-        key = id(m), f['owner'] and f['owner'].key, tuple(env[t] for t in tps)
+        key = id(m), f['owner'] and f['owner'].key, tuple(shown(env[t]) for t in tps)
         if key not in self.w.inst:
             g = self.w.inst[key] = f['u'].head(m, f['owner'], f['nth'], {t: env[t] for t in tps})
             f['u'].need(g, at) if f['u'] is not self else self.need(g, at)
@@ -2980,7 +3976,7 @@ class Unit:
             if len(rest) == 1 and not isinstance(rest[0], V) and rest[0][0] not in ('arrow', 'null'):
                 rest[0] = self.x(rest[0], takes[n][1][1])
             if len(rest) == 1 and isinstance(rest[0], V) and rest[0].t and rest[0].t[0] in ('arr', 'list', 'seq'):
-                args[n:] = [V(rest[0].c, ('arr', rest[0].t[1]), rest[0].busy)]
+                args[n:] = [V(f'cs_full({rest[0].c})' if rest[0].t[0] == 'seq' else rest[0].c, ('arr', rest[0].t[1]), rest[0].busy)]
             elif not (len(rest) == 1 and not isinstance(rest[0], V) and rest[0][0] == 'null'):
                 args[n:] = [('newlist', at, None, rest)]
         if any(not isinstance(a, V) and a[0] == 'named' for a in args):
@@ -3011,8 +4007,16 @@ class Unit:
             slot = f.get('slot') if not direct and on.plain != 'base' else None
             if slot is None and m[5] is None:
                 raise Bad(at, f'{name} is abstract: there is nothing to call in {i.n}')
-            o = on.c if on.t[1] == i.key else f'CS_THIS(struct {i.c}, {on.c})'
-            if on.c != 'cs_this' and not on.c.startswith('CS_THIS(') and not direct:
+            o, before = on.c if on.t[1] == i.key else f'CS_THIS(struct {i.c}, {on.c})', ''
+            if on.t[0] == 'struct':
+                if on.c == '(*cs_this)':
+                    o = 'cs_this'
+                elif on.store == 'lv':
+                    o = f'&{on.c}'
+                else:   # what is nowhere yet needs a place
+                    o, before = self.lay(on)
+                    o = f'&{o}'
+            elif on.c != 'cs_this' and not on.c.startswith('CS_THIS(') and not direct:
                 o = f'OK(struct {i.c}, {on.c})'
             vs.insert(0, V(o, ('class', i.key), on.busy))
             if slot is not None:
@@ -3022,7 +4026,8 @@ class Unit:
                 sig = f'{c_of(f["gives"])} (*)({", ".join([f"struct {i.c} *", *(c_of(t) + "*" * (h in ("out", "ref")) for (_, t, _), h in zip(takes, how))])})'
                 return V(self.order(vs, lambda c: f'({{ struct {i.c} *{p} = {c[0]}; (({sig}){table}[{slot}])({", ".join([p, *c[1:]])}); }})'), f['gives'], True)
         here = 'cs_from(HERE), ' if f['u'] is self.w.own and self is not self.w.own else ''
-        return V(self.order(vs, lambda a: (f'({here}' if here else '') + f'{c}({", ".join(a)})' + (')' if here else '')), f['gives'], True)
+        r = self.order(vs, lambda a: (f'({here}' if here else '') + f'{c}({", ".join(a)})' + (')' if here else ''))
+        return V(f'({{ {before}{r}; }})' if on and before else r, f['gives'], True)
 
     def callback(self, e, takes, at, name, once):
         """What C can call: a function without boxes as it is, one with boxes through one of the runtime's 128 places."""
@@ -3037,7 +4042,7 @@ class Unit:
             raw = ', '.join(f'{RAW.get(t, c_of(t))} cs_r{i} __attribute__((unused))' for i, t in enumerate(takes))
             self.lifted.append(f'static void cs_back{self.n}({raw or "void"})\n{{\n\tcs_in();\n\t{bare}({", ".join(["NULL", *(from_c(t, i) for i, t in enumerate(takes))])});\n\tcs_out();\n}}\n')
             return f'cs_back{self.n}'
-        return f'{self.lend(takes)}({v.c}, {c_text(name) if name in ("gps_start", "on_notification", "on_sound_end") else 0}, {int(once)})'
+        return f'{self.lend(takes)}({v.c}, {c_text(name) if name in ("gps_start", "on_notification", "on_sound_end") else 0}, {2 if name == "fetch_stream" else int(once)})'
 
     def lend(self, takes):
         n = '_'.join(map(mangled, takes)) or 'nothing'
@@ -3092,7 +4097,7 @@ class Unit:
             return f'{c}({", ".join(cs)})'
         code = self.order(vs, make)
         if task:
-            return V(f'({{ CsTask *cs_t{n} = cs_task(); {code}; cs_t{n}; }})', ('task', task), True)
+            return V(f'({{ CsTask *cs_t{n} = cs_task(0); {code}; cs_t{n}; }})', ('task', task), True)
         return V(f'cs_str({code})' if gives == 'string' else f'(int){code}' if gives == 'int' else code, 'bool' if c in SAYS_YES else gives, True)
 
     def has_call(self, s, n):
@@ -3100,8 +4105,23 @@ class Unit:
 
     MATH = {'Sqrt': 'sqrt', 'Sin': 'sin', 'Cos': 'cos', 'Tan': 'tan', 'Asin': 'asin', 'Acos': 'acos', 'Atan': 'atan', 'Exp': 'exp', 'Log': 'log', 'Log10': 'log10', 'Floor': 'floor', 'Ceiling': 'ceil', 'Truncate': 'trunc', 'Round': 'rint', 'Pow': 'pow', 'Atan2': 'atan2', 'Abs': '', 'Min': '', 'Max': '', 'Sign': '', 'Clamp': ''}
 
+    def looks(self, a):
+        """CultureInfo.InvariantCulture, StringComparison.OrdinalIgnoreCase, NumberStyles.Float | ...: how something is written or compared."""
+        if isinstance(a, V):
+            return None
+        if a[0] == 'two' and a[2] == '|':
+            x, y = self.looks(a[3]), self.looks(a[4])
+            return x and y and x + y
+        return [a[3]] if a[0] == 'dot' and a[2][0] == 'name' and a[2][2] in ('CultureInfo', 'StringComparison', 'NumberStyles') and a[2][2] not in self.w.classes else None
+
     def x_call(self, e, at, want):
         f, args, types = e[2], e[3], e[4] if len(e) > 4 else []
+        self.as_said = [w for a in args for w in self.looks(a) or []]
+        if self.as_said:   # numbers and letters are the same everywhere here, so only two of these change anything
+            args = [a for i, a in enumerate(args) if not self.looks(a) and not (i and f[-1] in ('Parse', 'TryParse') and a[0] == 'null')]
+            said = self.as_said
+            v = self.x_call(('call', at, f, args, types), at, want) if not any('IgnoreCase' in w or 'Hex' in w for w in said) else self.said_so(f, args, said, at)
+            return v
         if f[0] == 'name':
             n = f[2]
             if (l := self.local(n)) or n in self.fields or self.me and self.w.field(self.me, n):
@@ -3114,7 +4134,7 @@ class Unit:
                 f, args = self.pick(fs, args, at)
                 if not f['static'] and self.static:
                     raise Bad(at, f'{n} belongs to one {self.me}, and a static method has none')
-                return self.call([f], args, at, None if f['static'] else V('cs_this', ('class', self.me)), False, types)
+                return self.call([f], args, at, None if f['static'] else self.this(), False, types)
             if n in self.funcs:
                 return self.call(self.funcs[n], args, at, types=types)
             if n == 'nameof' and len(args) == 1 and args[0][0] in ('name', 'dot'):
@@ -3127,6 +4147,8 @@ class Unit:
                 if isinstance(g, str):
                     raise Bad(at, g)
                 return self.known_call(g, None, args, at)
+            if s := self.of_statics(n, True):
+                return self.x_call(('call', at, ('dot', f[1], ('name', f[1], s), n), args, types), at, want)
             near = next((x for x in self.funcs if x.lower() == n.lower()), None)
             raise Bad(at, f'there is no method {n}' + (f'. Do you mean {near}?' if near else ''))
         if f[0] != 'dot':
@@ -3138,8 +4160,13 @@ class Unit:
         if n in ('ThenBy', 'ThenByDescending'):   # sorting by the last one first, and by the first one last, comes to the same
             by, o = [], e
             while o[0] == 'call' and o[2][0] == 'dot' and o[2][3] in ('ThenBy', 'ThenByDescending', 'OrderBy', 'OrderByDescending'):
-                by.append((o[2][3].replace('Then', 'Order'), o[3], o[2][1]))
+                last = o[2][3]
+                by.append((last.replace('Then', 'Order'), o[3], o[2][1]))
                 o = o[2][2]
+                if last[:1] == 'O':
+                    break
+            if last[:1] != 'O':
+                raise Bad(at, f'{n} goes right behind OrderBy(...): list.OrderBy(...).{n}(...)')
             for name, a, where in by:
                 o = 'call', where, ('dot', where, o, name), a, []
             return self.x(o)
@@ -3149,14 +4176,18 @@ class Unit:
         t, l = v.t, n.lower()
         if t is None:
             raise Bad(at, 'the line that makes this has an error')
+        if n == 'GetEnumerator' and not args and not (t[0] in ('class', 'struct') and self.w.funcs(t[1], n)) and (r := self.rows(v, at)):
+            return V(f'cs_row({r.c}, sizeof({c_of(r.t[1])}), HERE)', ('it', r.t[1]), True)
+        if t[0] == 'it' and not args and n in ('MoveNext', 'Dispose'):
+            return V(f'cs_next(OK(CsRow, {v.c}), HERE)', 'bool', True) if n == 'MoveNext' else V(f'cs_end(OK(CsRow, {v.c}))', 'void', True)
         if t[0] == 'fn' and n in ('Invoke', 'DynamicInvoke'):
             return self.x_call_fn(v, args, at)
-        if t[0] == 'class' and (fs := self.w.funcs(t[1], n)) and n != self.w.info(t[1]).n:
+        if t[0] in ('class', 'struct') and (fs := self.w.funcs(t[1], n)) and n != self.w.info(t[1]).n:
             f, args = self.pick(fs, args, at)
             if f['static']:
                 raise Bad(at, f'{n} is static: write {t[1]}.{n}()')
             return self.call([f], args, at, v, types=types)
-        if t[0] == 'class' and self.w.field(t[1], n):
+        if t[0] in ('class', 'struct') and (self.w.field(t[1], n) or self.w.funcs(t[1], f'get_{n}')):
             g = self.dot(t[1], v, n, at)
             if g.t[0] == 'fn':
                 return self.x_call_fn(g, args, at)
@@ -3165,12 +4196,16 @@ class Unit:
             if how is None:
                 raise Bad(args[0][1], 'the look belongs here as a fixed text, as in ToString("F1")')
             return self.text(V(f'OK(void, {v.c})', t, v.busy) if t[0] == 'class' and v.c != 'cs_this' and v.plain != 'base' else v, at, how)
-        if l == 'equals' and len(args) == 1 and t[0] != 'class':
-            return self.x_two(('two', at, '==', f[2], args[0]), at, None)
+        if l == 'equals' and len(args) == 1:
+            return self.same(v, self.to(self.x(args[0], t), t, args[0][1]), at)
+        if l == 'gethashcode' and not args:
+            return V(f'cs_hashed({self.sign(v, at)})', 'int', True)
         if l == 'compareto' and len(args) == 1:
             return self.compare(v, self.given(args[0], t, at), at)
-        if l == 'gettype' or l == 'gethashcode':
+        if l == 'gettype':
             raise Bad(at, f'{n} is not in Studio\'s C#. is asks what something is')
+        if n in ('Invoke', 'BeginInvoke') and len(args) == 1 and (t == 'Form' or t[0] == 'ctl'):   # everything may touch the window here
+            return self.x_call_fn(self.fn_value(args[0], (), None), [], at)
         if t == 'Form':
             if l in ('show', 'showdialog', 'close', 'hide') and not args:
                 return V('close_form()' if l in ('close', 'hide') else f'show_form({v.c})', 'void', True)
@@ -3200,8 +4235,12 @@ class Unit:
             self.n += 1
             d = self.given(args[0], t[1], at).c if args else none_of(t[1])
             return V(f'({{ {c_of(t)}cs_v{self.n} = {v.c}; cs_v{self.n} ? *cs_v{self.n} : {d}; }})', t[1], True)
-        if t[0] == 'task' and l in ('wait', 'getawaiter', 'continuewith'):
-            raise Bad(at, f'{n} would hold up the whole window: write await before the Task')
+        if t[0] == 'task' and l in ('configureawait', 'getawaiter', 'astask', 'preserve'):
+            return v
+        if t[0] == 'task' and l in ('wait', 'getresult') and not args:   # in an async method it waits like await
+            return V(f'(void)cs_wait({v.c}, HERE)', 'void', True) if l == 'wait' or t[1] == 'void' else V(f'(*({c_of(t[1])} *)cs_wait({v.c}, HERE))', t[1], True)
+        if t[0] == 'task' and l == 'continuewith':
+            raise Bad(at, 'ContinueWith is not needed: write await before the Task, and what comes next in the next line')
         arrows = any(not isinstance(a, V) and (a[0] == 'arrow' or self.names_method(a)) for a in args)
         r = None
         if t in ('string', 'Mood') and not arrows:
@@ -3210,6 +4249,8 @@ class Unit:
             r = self.list_call(v, l, n, args, at)
         elif t[0] == 'dict' and (not arrows or t[2][0] == 'fn' and n == 'Add'):
             r = self.dict_call(v, l, n, args, at)
+        elif n in ('ToList', 'ToArray') and not args and (r := self.rows(v, at)):
+            r = V(f'cs_copy({r.c}, sizeof({c_of(r.t[1])}), HERE)', ('arr' if n == 'ToArray' else 'list', r.t[1]), True)
         r = r or self.added(v, n, args, at, types)
         if r:
             return r
@@ -3220,10 +4261,12 @@ class Unit:
 
     def added(self, v, n, args, at, types):
         """What was written for this type elsewhere, with (this ... x): all of LINQ, and your own."""
+        if n == 'Cast' and not args and (r := self.rows(v, at)) and types and self.type(types[0], at) == r.t[1]:
+            return V(r.c, ('seq', r.t[1]), r.busy)
         out = []
         for cls, m in self.w.ext.get(n, []):
             for f in self.w.info(cls).funcs.get(n, []):
-                if f['m'] is not m or not sum(d is None for _, _, d in f['takes']) <= len(args) + 1 <= len(f['takes']):
+                if f['m'] is not m or not sum(d is None for _, _, d in f['takes']) <= len(args) + 1 <= (99 if f['how'][-1] == 'params' else len(f['takes'])):
                     continue
                 if any(not isinstance(a, V) and a[0] == 'arrow' and p[1][0] == 'gen' and p[1][1] == 'Func' and len(p[1]) - 3 != len(a[2]) for a, p in zip(args, m[4][1:])):
                     continue
@@ -3243,11 +4286,16 @@ class Unit:
     def compare(self, a, b, at):
         """-1, 0 or 1."""
         t = a.t
-        if t[0] == 'class' and (fs := self.w.funcs(t[1], 'CompareTo')):
+        if t[0] in ('class', 'struct') and (fs := self.w.funcs(t[1], 'CompareTo')):
             return self.call(fs, [b], at, a)
+        if t[0] == b.t[0] == 'tuple':   # by the first part, then by the next
+            (p, h1), (q, h2) = self.lay(a), self.lay(b)
+            self.n += 1
+            r = f'cs_c{self.n}'
+            return V(f'({{ {h1}{h2}int {r} = 0; ' + ' '.join(('' if k == 1 else f'if (!{r}) ') + f'{r} = {self.compare(V(f"{p}.i{k}", t[k]), V(f"{q}.i{k}", b.t[k]), at).c};' for k in range(1, len(t))) + f' {r}; }})', 'int', True)
         if t in ('string', 'Mood'):
             return V(self.order([a, b], lambda c: f'cs_order({c[0]}, {c[1]})'), 'int', True)
-        if not value(t) or t in ('Random',) or t[0] == 'pair':
+        if not value(t) or t in ('Random',) or t[0] in ('pair', 'struct'):
             raise Bad(at, f'which {shown(t)} comes first? Say by what, as in OrderBy(x => x.Name), or give it a CompareTo')
         self.n += 1
         x, y = f'cs_a{self.n}', f'cs_b{self.n}'
@@ -3286,7 +4334,43 @@ class Unit:
                 return self.known_call(g, c, args, at)
         raise Bad(at, f'{shown(v.t) if v.t[0] == "ctl" else "Items"} has no method {n}')
 
+    def said_so(self, f, args, said, at):
+        """The same, but capitals count like small letters, or the number is written as 1f."""
+        n = f[3] if f[0] == 'dot' else ''
+        s = self.static_of(f[2]) if f[0] == 'dot' else None
+        if any('Hex' in w for w in said):
+            if s in ('int', 'long') and n == 'TryParse' and len(args) == 2 and args[1][0] == 'out':
+                x = self.to(self.x(args[0]), 'string', args[0][1])
+                return self.out_to(args[1], s, lambda p: f'({{ long long cs_d; int cs_y = cs_hex({x.c}, &cs_d, {8 if s == "int" else 16}); *{p} = ({c_of(s)})cs_d; cs_y; }})')
+            if s in ('int', 'long') and n == 'Parse' and len(args) == 1:
+                x = self.to(self.x(args[0]), 'string', args[0][1])
+                return V(f'({{ long long cs_d; Str cs_s = {x.c}; if (!cs_hex(cs_s, &cs_d, {8 if s == "int" else 16})) cs_die(14, HERE, "\\"%s\\" is not a number written as 1f", cs_s ? cs_s : ""); ({c_of(s)})cs_d; }})', s, True)
+            raise Bad(at, 'HexNumber goes with int.Parse, int.TryParse, long.Parse and long.TryParse')
+        small = lambda a: ('call', at, ('dot', at, a, 'ToLower'), [], [])
+        if s == 'string' and n in ('Equals', 'Compare') and len(args) == 2:
+            return self.static_call(s, n, [small(a) for a in args], at)
+        if s or n not in ('Equals', 'StartsWith', 'EndsWith', 'Contains', 'IndexOf', 'LastIndexOf') or len(args) != 1:
+            raise Bad(at, f'{n or "this"} cannot leave the difference between capitals and small letters aside. Write .ToLower() on both')
+        return self.x_call(('call', at, ('dot', f[1], small(f[2]), n), [small(('call', at, ('dot', at, args[0], 'ToString'), [], []))], []), at, None)
+
     def static_call(self, s, n, args, at, types=()):
+        if s == 'Tasks' and self is self.w.own and n in ('Open', 'Give', 'Fail'):   # a Task that is done when we say so
+            if n == 'Open':
+                t = self.type(types[0], at)
+                return V(f'cs_task(sizeof({c_of(t)}))', ('task', t), True)
+            t = self.x(args[0])
+            x = self.to(self.x(args[1]), t.t[1] if n == 'Give' else ('class', 'Exception'), at)
+            return V(f'({{ CsTask *cs_t = {t.c}; ' + (f'*({c_of(t.t[1])} *)cs_t->v = {x.c}' if n == 'Give' else f'cs_t->ex = {x.c}') + '; cs_done(cs_t); })', 'void', True)
+        if s == 'Tasks' and self is self.w.own and n == 'Wait':
+            v = self.x(args[0])
+            return V(f'(void)cs_wait({v.c}, HERE)', 'void', True) if v.t[1] == 'void' else V(f'(*({c_of(v.t[1])} *)cs_wait({v.c}, HERE))', v.t[1], True)
+        if s == 'Tasks' and self is self.w.own and n in STEPS:
+            c, g = STEPS[n]
+            return V(self.order([self.x(a) for a in args], lambda cs: c.format(*cs)), g, True)
+        if s == 'Tasks' and self is self.w.own and n in ('Lock', 'Unlock'):
+            return V(f'cs_{n.lower()}({self.x(args[0]).c}' + (', HERE)' if n == 'Lock' else ')'), 'void', True)
+        if s == 'Environment' and n == 'GetEnvironmentVariable' and len(args) == 1:
+            return V(f'cs_str(getenv({self.to(self.x(args[0]), "string", at).c}))', 'string', True)
         if s in self.w.classes and not (s == 'Task' and n in ('Delay', 'Yield', 'Run')):
             if fs := self.w.funcs(s, n):
                 f, args = self.pick(fs, args, at)
@@ -3302,16 +4386,25 @@ class Unit:
                 return V(f'cs_delay({v.c} * 1000)' if v.t == 'TimeSpan' else f'cs_delay({self.to(v, "double", args[0][1]).c})', ('task', 'void'), True)
             if n == 'Yield' and not args:
                 return V('cs_delay(0)', ('task', 'void'), True)
-            if n == 'Run':
-                raise Bad(at, 'Task.Run is not in Studio\'s C#: everything runs beside the window, not behind it. In something long, write await Task.Yield(); now and then')
+            if n == 'Run' and args:   # which of the four it is shows in what the => gives
+                self.w.turns = True
+                v = self.fn_value(args[0], (), None)
+                g = v.t[2]
+                return self.call(self.w.funcs('Tasks', 'RunTask' if g == ('task', 'void') else 'RunTaskOf' if g[0] == 'task' else 'RunAction' if g == 'void' else 'RunFunc'), [v, *args[1:]], at)
+            if n == 'Delay' and len(args) == 2:
+                v = self.x(args[0])
+                return self.call(self.w.funcs('Tasks', 'Later'), [V(f'({v.c} * 1000)', 'double', v.busy) if v.t == 'TimeSpan' else self.to(v, 'double', args[0][1]), args[1]], at)
             if fs := self.w.funcs('Tasks', n):
                 return self.call(fs, args, at, types=types)
         if s == 'TimeSpan' and len(args) == 1 and (by := {'FromSeconds': 1, 'FromMinutes': 60, 'FromHours': 3600, 'FromDays': 86400, 'FromMilliseconds': .001}.get(n)):
             x = self.to(self.x(args[0]), 'double', args[0][1])
             return V(f'({x.c} * {float(by)})', 'TimeSpan', x.busy)
-        if s == 'Comparer' and n == 'Compare' and len(args) == 2:
+        if s == 'Comparer' and n in ('Compare', 'Same') and len(args) == 2:
             a = self.x(args[0])
-            return self.compare(a, self.given(args[1], a.t, at), at)
+            return getattr(self, n.lower())(a, self.given(args[1], a.t, at), at)
+        if s == 'MathF':
+            r = self.static_call('Math', n, args, at)
+            return V(f'((float){r.c})', 'float', r.busy) if r.t == 'double' else r
         if s == 'Array' and args and n in ('Sort', 'Reverse', 'IndexOf'):
             v = self.x(args[0])
             if v.t[0] == 'arr' and (r := self.list_call(V(v.c, ('list', v.t[1]), v.busy), n.lower(), n, args[1:], at) if len(args) == 1 + (n == 'IndexOf') else self.added(v, n, args[1:], at, types)):
@@ -3322,6 +4415,8 @@ class Unit:
             return self.filled(args, at)
         if s == 'string' and n == 'Concat' and args:
             return self.join([self.text(self.x(a), a[1]) for a in args])
+        if s == 'string' and n == 'Equals' and len(args) == 2:
+            return self.x_two(('two', at, '==', *args), at, None)
         if s == 'string' and n == 'Compare' and len(args) == 2:
             return self.compare(self.to(self.x(args[0]), s, at), self.to(self.x(args[1]), s, at), at)
         if s == 'char' and n in ('ToUpper', 'ToLower') and len(args) == 1:
@@ -3333,6 +4428,9 @@ class Unit:
             return V(f'cs_print({x.c}, {int(n == "WriteLine")})', 'void', True)
         if s == 'MessageBox' and n == 'Show' and args:
             return self.known_call(functions()['messagebox'], None, args[:1], at)
+        if s == 'Encoding' and n == 'UTF8' or s == 'File' and n not in ('ReadAllText', 'WriteAllText', 'Exists') and (fs := self.w.funcs('Files', n)):
+            f, args = self.pick(fs, args, at)
+            return self.call([f], args, at, types=types)
         if s == 'File' and n in ('ReadAllText', 'WriteAllText', 'Exists'):
             if n == 'Exists':
                 return V(f'(read_file({self.to(self.x(args[0]), "string", at).c}) != NULL)', 'bool', True)
@@ -3349,20 +4447,27 @@ class Unit:
                 l = self.rows(l, at) or l
                 if l.t[0] not in ('arr', 'list', 'seq'):
                     raise Bad(args[1][1], f'Join puts the rows of a list together, not {self.a(l.t)}')
+                if l.t[0] == 'seq':
+                    l = V(f'cs_full({l.c})', l.t, l.busy)
                 if l.t[1] != 'string':
                     self.n += 1
                     a, c, i = f'cs_a{self.n}', c_of(l.t[1]), f'cs_i{self.n}'
                     l = V(f'({{ CsList *{a} = {l.c}, *cs_b{self.n} = cs_list(0, sizeof(Str), HERE); for (int {i} = 0; {i} < cs_len({a}, HERE); {i}++) *(Str *)cs_push(cs_b{self.n}, sizeof(Str)) = ' + self.text(V(f'(({c} *){a}->v)[{i}]', l.t[1]), at).c + f'; cs_b{self.n}; }})', ('list', 'string'), True)
                 return V(self.order([by, l], lambda c: f'cs_join({c[0]}, {c[1]})'), 'string', True)
-        if n == 'TryParse' and s in ('int', 'long', 'double', 'float') and len(args) == 2 and args[1][0] == 'out':
-            t = BASIC[s]
+        if n == 'TryParse' and s in NUMBERS and s != 'char' and len(args) == 2 and args[1][0] == 'out':
             x = self.to(self.x(args[0]), 'string', args[0][1])
-            return self.out_to(args[1], t, lambda p: f'({{ double cs_d; int cs_y = cs_parse({x.c}, &cs_d, {["double", "int", "long"].index(t)}); *{p} = ({c_of(t)})cs_d; cs_y; }})')
-        if (n == 'Parse' and s in ('int', 'long', 'double', 'float') or s == 'Convert' and n in ('ToInt32', 'ToDouble')) and len(args) == 1:
-            t, x = {'ToInt32': 'int', 'ToDouble': 'double'}.get(n) or BASIC[s], self.x(args[0])
-            if x.t in NUMBERS and s == 'Convert':
-                return V(f'(({c_of(t)}){"rint" if t == "int" else ""}({x.c}))', t, x.busy)
-            return V(f'(({c_of(t)})cs_parsed({self.to(x, "string", args[0][1]).c}, {["double", "int", "long"].index(t)}, HERE))', t, True)
+            if s in ('int', 'float', 'double'):
+                return self.out_to(args[1], s, lambda p: f'({{ double cs_d; int cs_y = cs_parse({x.c}, &cs_d, {int(s == "int")}); *{p} = ({c_of(s)})cs_d; cs_y; }})')
+            return self.out_to(args[1], s, lambda p: f'({{ long long cs_d; int cs_y = cs_whole({x.c}, &cs_d, {in_c(LEAST[s], "long")}, {in_c(MOST[s], "ulong")}); *{p} = ({c_of(s)})cs_d; cs_y; }})')
+        to = BASIC.get(n[2:]) if s == 'Convert' and n[:2] == 'To' else None
+        if (n == 'Parse' and s in NUMBERS and s != 'char' or to in NUMBERS and to != 'char') and len(args) == 1:
+            t, x = to or s, self.x(args[0])
+            if x.t in NUMBERS and to or x.t == 'bool' and to:
+                return V(f'(({c_of(t)}){"rint" if t in WHOLE and x.t not in WHOLE else ""}({x.c}))', t, x.busy)
+            x = self.to(x, 'string', args[0][1])
+            if t in ('int', 'float', 'double'):
+                return V(f'(({c_of(t)})cs_parsed({x.c}, {int(t == "int")}, HERE))', t, True)
+            return V(f'(({c_of(t)})cs_wholly({x.c}, {in_c(LEAST[t], "long")}, {in_c(MOST[t], "ulong")}, {c_text(t)}, HERE))', t, True)
         if s == 'Convert' and n == 'ToString' and len(args) == 1:
             return self.text(self.x(args[0]), at)
         if s == 'char' and len(args) == 1 and (c := {'IsDigit': '({0} >= 48 && {0} <= 57)', 'IsLetter': '(({0} | 32) >= 97 && ({0} | 32) <= 122 || {0} > 0xbf)', 'IsWhiteSpace': '({0} == 32 || ({0} >= 9 && {0} <= 13))'}.get(n)):
@@ -3382,7 +4487,10 @@ class Unit:
             if self.MATH[n]:
                 vs = [self.to(v, 'double', at) for v in vs]
                 return V(self.order(vs, lambda c: f'{self.MATH[n]}({", ".join(c)})'), 'double', any(v.busy for v in vs))
-            t = max([v.t for v in vs] + ['int'], key=NUMBERS.get)
+            t = vs[0]
+            for v in vs[1:]:
+                t = V('', both(t, v) or 'long', k=t.k if v.k is not None else None)
+            t = both(t, t) if t.t else 'int'
             self.n += 1
             a, b, d = (f'cs_{x}{self.n}' for x in 'abd')
             head = ''.join(f'{c_of(t)} {x} = {v.c}; ' for x, v in zip((a, b, d), vs))
@@ -3400,6 +4508,7 @@ class Unit:
         k = len(vs)
         def out(t, make, *more):
             return V(self.order([v, *more], make), t, v.busy or any(m.busy for m in more))
+        l = l.removesuffix('invariant')
         if l in ('toupper', 'tolower') and not k:
             return out('string', lambda c: f'cs_case({c[0]}, {int(l == "toupper")})')
         if l in ('trim', 'trimstart', 'trimend') and not k:
@@ -3428,6 +4537,10 @@ class Unit:
         t, k = v.t[1], len(args)
         c, size = c_of(t), f'sizeof({c_of(t)})'
         lst = v.t[0] == 'list'
+        if l in ('toarray', 'tolist') and not k:
+            return V(f'cs_copy({v.c}, {size}, HERE)', ('arr' if l == 'toarray' else 'list', t), True)
+        if v.t[0] == 'seq':
+            v = V(f'cs_full({v.c})', v.t, v.busy)
         self.n += 1
         u = self.n   # what is inside counts on
         a = f'cs_a{u}'
@@ -3437,7 +4550,7 @@ class Unit:
             return V(f'({{ CsList *{a} = OK(CsList, {v.c}); {c} cs_b{u} = {one().c}; *({c} *)cs_push({a}, {size}) = cs_b{u}; }})', 'void', True)
         if lst and l == 'addrange' and k == 1:
             o = self.to(self.x(args[0]), ('seq', t), args[0][1])
-            return V(f'({{ CsList *{a} = OK(CsList, {v.c}), *cs_b{u} = OK(CsList, {o.c}); for (int cs_i = 0, cs_n = cs_b{u}->n; cs_i < cs_n; cs_i++) {{ {c} cs_o = (({c} *)cs_b{u}->v)[cs_i]; *({c} *)cs_push({a}, {size}) = cs_o; }} }})', 'void', True)
+            return V(f'({{ CsList *{a} = OK(CsList, {v.c}), *cs_b{u} = OK(CsList, cs_full({o.c})); for (int cs_i = 0, cs_n = cs_b{u}->n; cs_i < cs_n; cs_i++) {{ {c} cs_o = (({c} *)cs_b{u}->v)[cs_i]; *({c} *)cs_push({a}, {size}) = cs_o; }} }})', 'void', True)
         if lst and l == 'clear' and not k:
             return V(f'({{ CsList *{a} = OK(CsList, {v.c}); {a}->n = {a}->cap = 0; {a}->v = NULL; }})', 'void', True)
         if lst and l == 'insert' and k == 2:
@@ -3451,12 +4564,12 @@ class Unit:
             return V(f'({{ {find}' + (f'if (cs_i{u} >= 0) cs_drop({a}, cs_i{u}, {size}, HERE); ' if l == 'remove' else '') + f'{end}; }})', 'int' if l == 'indexof' else 'bool', True)
         if l == 'reverse' and lst and not k:
             return V(f'cs_reverse({v.c}, {size})', 'void', True)
-        if l == 'sort' and lst and not k and not (t[0] == 'class' and self.w.funcs(t[1], 'CompareTo')):
+        if l in ('contains', 'indexof', 'remove') and k == 1 and (several(t) or t == 'object' or t[0] in ('opt', 'class') and (t[0] == 'opt' or self.w.funcs(t[1], 'Equals'))):
+            return None   # these are compared by what is in them: own.cs
+        if l == 'sort' and lst and not k and not (t[0] in ('class', 'struct') and self.w.funcs(t[1], 'CompareTo')) and not (t in NUMBERS and t not in ('int', 'long', 'double', 'char')) and t[0] != 'tuple':
             if t not in ('int', 'long', 'double', 'string', 'char', 'Mood', 'DateTime', 'TimeSpan') and t[0] != 'enum':
                 raise Bad(at, f'Sort() knows numbers and strings, not {self.a(t)}')
             return V(f'cs_sort({v.c}, {size}, {({"long": 1, "DateTime": 1, "TimeSpan": 2, "double": 2, "string": 3, "Mood": 3}).get(t, 0) if isinstance(t, str) else 0})', 'void', True)
-        if l in ('toarray', 'tolist') and not k:
-            return V(f'({{ CsList *{a} = OK(CsList, {v.c}), *cs_b{u} = cs_list({a}->n, {size}, HERE); if ({a}->n) memcpy(cs_b{u}->v, {a}->v, (size_t){a}->n * {size}); cs_b{u}; }})', ('arr' if l == 'toarray' else 'list', t), True)
         return None
 
     def dict_call(self, v, l, n, args, at):
@@ -3468,12 +4581,12 @@ class Unit:
         if l == 'remove' and k == 1:
             return V(self.order([v, key()], lambda x: f'cs_undict(OK(CsDict, {x[0]}), {self.key(t, x[1])}, sizeof({c}))'), 'bool', True)
         if l == 'add' and k == 2:
-            return V(self.order([v, key(), self.to(self.x(args[1], t[2]), t[2], args[1][1])], lambda x: f'(*({c} *)cs_val({x[0]}, {self.key(t, x[1])}, sizeof({c}), 2, HERE) = {x[2]})'), 'void', True)
+            return V(self.order([v, key(), self.to(self.x(args[1], t[2]), t[2], args[1][1])], lambda x: f'(*({c} *){self.slot(t, x[0], x[1], 2)} = {x[2]})'), 'void', True)
         if l == 'clear' and not k:
             return V(f'cs_dict_clear(OK(CsDict, {v.c}))', 'void', True)
         if l == 'trygetvalue' and k == 2 and args[1][0] == 'out':
             self.n += 1
             d, i, q = f'cs_a{self.n}', f'cs_i{self.n}', key()
-            zero = f'({c}){{0}}' if t[2][0] == 'pair' else '0'
+            zero = f'({c}){{0}}' if several(t[2]) else '0'
             return self.out_to(args[1], t[2], lambda p: f'({{ CsDict *{d} = OK(CsDict, {v.c}); int {i} = cs_key({d}, {self.key(t, q.c)}); *{p} = {i} >= 0 ? (({c} *){d}->vals->v)[{i}] : {zero}; {i} >= 0; }})')
         return None

@@ -276,7 +276,7 @@ class Panel(Gtk.Box):
             b.connect('clicked', lambda b, how=how: self.do(how))
             bar.append(b)
         self.note = Gtk.Label(xalign=0, hexpand=True, margin_start=8, ellipsize=Pango.EllipsizeMode.END, css_classes=['dim'])
-        self.entry = Gtk.Entry(placeholder_text='Watch: a name, or a sum like count * 2', width_chars=34)
+        self.entry = Gtk.Entry(placeholder_text='Watch: a name, or a sum like count * 2', width_chars=8, max_width_chars=34)
         self.entry.connect('activate', self.watched)
         bar.append(self.note), bar.append(self.entry), self.append(bar)
         self.vars, self.calls = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE), Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)

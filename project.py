@@ -1,6 +1,7 @@
 """O²RCA Studio without its windows: forms as text, the C around them, building an app."""
 import hashlib, copy, functools, json, os, re, secrets, shutil, subprocess
 from pathlib import Path
+import names
 
 HERE = Path(__file__).resolve().parent
 RUNTIME, FONTS, BUILD = HERE / 'runtime', HERE / 'fonts', HERE / 'build'
@@ -14,62 +15,64 @@ T, SIZE, SHADE = ('text', 'Text', 'text', ''), ('fontsize', 'FontSize', 'int', 5
 ENABLED, VISIBLE = ('enabled', 'Enabled', 'bool', 1), ('visible', 'Visible', 'bool', 1)
 ANCHOR = ('anchor', 'Anchor', 'anchor', 'left,top')
 ICON, FILLED, HEAD = ('icon', 'Icon', 'icon', ''), ('filled', 'Filled', 'bool', 0), ('heading', 'HeadingFont', 'bool', 0)
+LETTERS = ('letterwidth', 'LetterWidth', 'int', 100)   # of the heading font
 MIN, MAX, VALUE = ('min', 'Minimum', 'int', 0), ('max', 'Maximum', 'int', 100), ('value', 'Value', 'int', 0)
 SUB, BIG, ON = ('sub', 'SmallText', 'text', ''), ('fontsize', 'FontSize', 'int', 6), ('checked', 'Checked', 'bool', 0)
 ROWS, PICKED = ('rows', 'Items', 'rows', []), ('selected', 'Selected', 'int', -1)
 KINDS = {   # kind: (toolbox name, size when dropped, properties, events; the first is the double-click one)
-    'label': ('Label', (500, 46), [T, SIZE, HEAD, ('align', 'TextAlign', 'align', 'left'), SHADE, ANCHOR, VISIBLE], []),
-    'button': ('Button', (470, 132), [T, ICON, FILLED, SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['click']),
-    'tile': ('Tile', (477, 300), [T, ICON, FILLED, ('fontsize', 'FontSize', 'int', 6), HEAD, SHADE, ANCHOR, ENABLED, VISIBLE], ['click']),
-    'switch': ('Switch', (970, 110), [T, ('checked', 'Checked', 'bool', 0), SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'slider': ('Slider', (970, 100), [VALUE, MIN, MAX, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'textbox': ('TextBox', (970, 110), [T, ('hint', 'Hint', 'text', ''), ICON, ('multiline', 'Multiline', 'bool', 0), ('password', 'Password', 'bool', 0), SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'click']),
-    'list': ('ListBox', (970, 624), [('rows', 'Items', 'rows', []), ('filled', 'Background', 'bool', 0), SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'progress': ('ProgressBar', (970, 60), [VALUE, MIN, MAX, SHADE, ANCHOR, VISIBLE], []),
-    'canvas': ('Canvas', (970, 600), [ANCHOR, ENABLED, VISIBLE], ['paint', 'touch', 'pinch']),
+    'label': ('Label', (500, 46), [T, SIZE, HEAD, LETTERS, ('align', 'TextAlign', 'align', 'left'), SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'button': ('Button', (470, 132), [T, ICON, FILLED, SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'twice', 'press', 'release']),
+    'tile': ('Tile', (477, 300), [T, ICON, FILLED, ('fontsize', 'FontSize', 'int', 6), HEAD, LETTERS, SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'twice', 'press', 'release']),
+    'switch': ('Switch', (970, 110), [T, ('checked', 'Checked', 'bool', 0), SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'hold']),
+    'slider': ('Slider', (970, 100), [VALUE, MIN, MAX, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'press', 'release']),
+    'textbox': ('TextBox', (970, 110), [T, ('hint', 'Hint', 'text', ''), ICON, ('multiline', 'Multiline', 'bool', 0), ('password', 'Password', 'bool', 0), SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'enter', 'focus', 'leave']),
+    'list': ('ListBox', (970, 624), [('rows', 'Items', 'rows', []), ('filled', 'Background', 'bool', 0), SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'hold', 'twice', 'scrolled', 'end']),
+    'progress': ('ProgressBar', (970, 60), [VALUE, MIN, MAX, SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'canvas': ('Canvas', (970, 600), [ANCHOR, ENABLED, VISIBLE], ['paint', 'touch', 'pinch', 'hold', 'twice']),
     'activity': ('MediaActivity', (0, 0), [('text', 'Title', 'text', ''), ('sub', 'Artist', 'text', ''), ('picture', 'Cover', 'picture', ''), ('max', 'Seconds', 'int', 0), ('hint', 'Buttons', 'text', 'play'), ('enabled', 'Enabled', 'bool', 1)], ['click', 'changed']),
+    'call': ('CallActivity', (0, 0), [('text', 'Caller', 'text', ''), ('sub', 'Line', 'text', ''), ('picture', 'Face', 'picture', ''), ('hint', 'Buttons', 'text', 'mute hold'), ('enabled', 'Enabled', 'bool', 1)], ['changed', 'click']),
     'timer': ('Timer', (0, 0), [('interval', 'Interval', 'int', 1000), ENABLED], ['tick']),
     # what the shell's own pages are made of
-    'row': ('Row', (970, 142), [T, SUB, ICON, BIG, HEAD, SHADE, ANCHOR, ENABLED, VISIBLE], ['click']),
-    'round': ('RoundButton', (150, 150), [ICON, FILLED, SHADE, ANCHOR, ENABLED, VISIBLE], ['click']),
-    'toggle': ('ToggleTile', (312, 200), [T, SUB, ICON, ON, SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'check': ('CheckBox', (970, 90), [T, ON, SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
+    'row': ('Row', (970, 142), [T, SUB, ICON, BIG, HEAD, LETTERS, SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'twice', 'press', 'release']),
+    'round': ('RoundButton', (150, 150), [ICON, FILLED, SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'twice', 'press', 'release']),
+    'toggle': ('ToggleTile', (312, 200), [T, SUB, ICON, ON, SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'hold']),
+    'check': ('CheckBox', (970, 90), [T, ON, SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'hold']),
     'radio': ('RadioList', (970, 312), [ROWS, PICKED, SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'tabs': ('Tabs', (970, 90), [ROWS, ('selected', 'Selected', 'int', 0), SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'choice': ('DropDown', (970, 110), [ROWS, PICKED, ('text', 'Text', 'text', ''), BIG, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
+    'tabs': ('Tabs', (970, 90), [ROWS, ('selected', 'Selected', 'int', 0), SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'click']),
+    'choice': ('DropDown', (970, 110), [ROWS, PICKED, ('text', 'Text', 'text', ''), BIG, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'open', 'shut']),
     'stepper': ('NumberBox', (470, 120), [('text', 'Text', 'text', ''), VALUE, MIN, MAX, ('step', 'Step', 'int', 1), SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'keypad': ('Keypad', (970, 900), [('pin', 'ForCodes', 'bool', 0), ('letters', 'Letters', 'bool', 0), ('text', 'DoneText', 'text', ''), SHADE, ANCHOR, ENABLED, VISIBLE], ['click']),
+    'keypad': ('Keypad', (970, 900), [('pin', 'ForCodes', 'bool', 0), ('letters', 'Letters', 'bool', 0), ('text', 'DoneText', 'text', ''), SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'press', 'release']),
     'pindots': ('CodeDots', (560, 40), [VALUE, ('max', 'Maximum', 'int', 8), SHADE, ANCHOR, VISIBLE], []),
-    'blocks': ('LevelBlocks', (970, 110), [VALUE, MIN, MAX, ICON, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'colour': ('ColourPicker', (970, 390), [VALUE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'grid': ('TileGrid', (970, 970), [ROWS, ('columns', 'Columns', 'int', 2), BIG, HEAD, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'fact': ('BigNumber', (470, 130), [T, ('unit', 'Unit', 'text', ''), SUB, ('fontsize', 'FontSize', 'int', 10), SHADE, ANCHOR, VISIBLE], []),
-    'ring': ('Ring', (330, 330), [VALUE, MIN, MAX, ('text', 'Text', 'text', ''), SUB, ('fontsize', 'FontSize', 'int', 10), SHADE, ANCHOR, VISIBLE], []),
-    'chart': ('LineChart', (970, 420), [MIN, MAX, SHADE, ANCHOR, VISIBLE], []),
-    'bars': ('BarChart', (970, 420), [MAX, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'signal': ('Signal', (72, 60), [VALUE, MIN, MAX, SHADE, ANCHOR, VISIBLE], []),
-    'battery': ('Battery', (120, 60), [VALUE, ('checked', 'Charging', 'bool', 0), SHADE, ANCHOR, VISIBLE], []),
-    'badge': ('Badge', (80, 48), [T, ('fontsize', 'FontSize', 'int', 4), ('align', 'TextAlign', 'align', 'left'), SHADE, ANCHOR, VISIBLE], []),
-    'orcinus': ('Orcinus', (970, 420), [('text', 'Says', 'text', ''), ('face', 'Face', 'face', 'calm'), ('checked', 'Clicks', 'bool', 1), ('filled', 'LineBelow', 'bool', 1), ('fontsize', 'FontSize', 'int', 7), SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'changed']),
-    'icon': ('Icon', (110, 110), [ICON, SHADE, ANCHOR, ENABLED, VISIBLE], ['click']),
-    'picture': ('Picture', (470, 470), [('picture', 'Picture', 'picture', ''), ('filled', 'CutToFill', 'bool', 0), ANCHOR, ENABLED, VISIBLE], ['click']),
-    'face': ('Face', (128, 128), [T, ('picture', 'Picture', 'picture', ''), ANCHOR, ENABLED, VISIBLE], ['click']),
-    'card': ('Card', (970, 420), [T, BIG, HEAD, SHADE, ANCHOR, VISIBLE], []),
+    'blocks': ('LevelBlocks', (970, 110), [VALUE, MIN, MAX, ICON, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'press', 'release']),
+    'colour': ('ColourPicker', (970, 390), [VALUE, ANCHOR, ENABLED, VISIBLE], ['changed', 'press', 'release']),
+    'grid': ('TileGrid', (970, 970), [ROWS, ('columns', 'Columns', 'int', 2), BIG, HEAD, LETTERS, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'hold', 'twice', 'scrolled', 'end']),
+    'fact': ('BigNumber', (470, 130), [T, ('unit', 'Unit', 'text', ''), SUB, ('fontsize', 'FontSize', 'int', 10), SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'ring': ('Ring', (330, 330), [VALUE, MIN, MAX, ('text', 'Text', 'text', ''), SUB, ('fontsize', 'FontSize', 'int', 10), SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'chart': ('LineChart', (970, 420), [MIN, MAX, SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'bars': ('BarChart', (970, 420), [MAX, SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'hold']),
+    'signal': ('Signal', (72, 60), [VALUE, MIN, MAX, SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'battery': ('Battery', (120, 60), [VALUE, ('checked', 'Charging', 'bool', 0), SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'badge': ('Badge', (80, 48), [T, ('fontsize', 'FontSize', 'int', 4), ('align', 'TextAlign', 'align', 'left'), SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'orcinus': ('Orcinus', (970, 420), [('text', 'Says', 'text', ''), ('face', 'Face', 'face', 'calm'), ('checked', 'Clicks', 'bool', 1), ('filled', 'LineBelow', 'bool', 1), ('fontsize', 'FontSize', 'int', 7), SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'changed', 'hold']),
+    'icon': ('Icon', (110, 110), [ICON, SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'twice', 'press', 'release']),
+    'picture': ('Picture', (470, 470), [('picture', 'Picture', 'picture', ''), ('filled', 'CutToFill', 'bool', 0), ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'twice', 'press', 'release']),
+    'face': ('Face', (128, 128), [T, ('picture', 'Picture', 'picture', ''), ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'twice', 'press', 'release']),
+    'card': ('Card', (970, 420), [T, BIG, HEAD, LETTERS, SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
     'line': ('Line', (970, 2), [('shade', 'Brightness', 'int', 255), ANCHOR, VISIBLE], []),
-    'seek': ('SeekBar', (970, 130), [VALUE, ('max', 'Seconds', 'int', 100), SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'media': ('MediaButtons', (700, 180), [('checked', 'Playing', 'bool', 0), SHADE, ANCHOR, ENABLED, VISIBLE], ['click']),
-    'wave': ('SoundWave', (970, 130), [SHADE, ANCHOR, VISIBLE], []),
-    'drawlist': ('DrawList', (970, 900), [('interval', 'RowHeight', 'int', 130), ('stay', 'StayAtEnd', 'bool', 0), ANCHOR, ENABLED, VISIBLE], ['paint', 'changed', 'measure']),
-    'lyrics': ('Lyrics', (970, 800), [ROWS, ('selected', 'Selected', 'int', -1), ('fontsize', 'FontSize', 'int', 9), SHADE, ANCHOR, ENABLED, VISIBLE], ['changed']),
-    'chat': ('Chat', (970, 900), [SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], []),
-    'log': ('Log', (970, 600), [('fontsize', 'FontSize', 'int', 4), SHADE, ANCHOR, ENABLED, VISIBLE], []),
+    'seek': ('SeekBar', (970, 130), [VALUE, ('max', 'Seconds', 'int', 100), SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'press', 'release']),
+    'media': ('MediaButtons', (700, 180), [('checked', 'Playing', 'bool', 0), SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold']),
+    'wave': ('SoundWave', (970, 130), [SHADE, ANCHOR, VISIBLE], ['click', 'hold']),
+    'drawlist': ('DrawList', (970, 900), [('interval', 'RowHeight', 'int', 130), ('stay', 'StayAtEnd', 'bool', 0), ANCHOR, ENABLED, VISIBLE], ['paint', 'changed', 'measure', 'hold', 'twice', 'scrolled', 'end']),
+    'lyrics': ('Lyrics', (970, 800), [ROWS, ('selected', 'Selected', 'int', -1), ('fontsize', 'FontSize', 'int', 9), SHADE, ANCHOR, ENABLED, VISIBLE], ['changed', 'hold', 'scrolled']),
+    'chat': ('Chat', (970, 900), [SIZE, SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold', 'scrolled']),
+    'log': ('Log', (970, 600), [('fontsize', 'FontSize', 'int', 4), SHADE, ANCHOR, ENABLED, VISIBLE], ['click', 'hold']),
 }
-UNSEEN = 'timer', 'activity'   # not on the form: under it
+UNSEEN = 'timer', 'activity', 'call'   # not on the form: under it
 GROUPS = {   # the toolbox
     'common': 'label button tile textbox switch check slider list timer',
     'choosing': 'row toggle round radio choice tabs grid stepper blocks colour keypad pindots',
     'showing': 'orcinus progress ring fact chart bars signal battery badge icon picture face card line drawlist canvas',
-    'talk and sound': 'activity media seek wave lyrics chat log',
+    'talk and sound': 'activity call media seek wave lyrics chat log',
 }
 STARTERS = {   # what one has when it is dropped, so that there is something to see
     'orcinus': {'text': 'I am Orcinus. Tell me what to say.'},
@@ -81,8 +84,11 @@ STARTERS = {   # what one has when it is dropped, so that there is something to 
 for _k in KINDS.values():
     if _k[1][0]:
         _k[2].append(('only', 'ShowIn', 'only', ''))   # '': both ways of holding the phone, or portrait, or landscape
-EVENTS = {'click': 'Click', 'changed': 'Changed', 'tick': 'Tick', 'paint': 'Paint', 'touch': 'Touch', 'pinch': 'Pinch', 'measure': 'MeasureRow', 'load': 'Load', 'close': 'Close'}
-FORM_EVENTS = ['load', 'close']
+EVENTS = {'click': 'Click', 'changed': 'Changed', 'tick': 'Tick', 'paint': 'Paint', 'touch': 'Touch', 'pinch': 'Pinch', 'measure': 'MeasureRow', 'hold': 'LongPress', 'twice': 'DoubleClick', 'press': 'Press', 'release': 'Release', 'enter': 'HitEnter', 'focus': 'GotFocus', 'leave': 'LostFocus',
+          'scrolled': 'Scrolled', 'end': 'ReachedEnd', 'open': 'Opened', 'shut': 'Closed', 'load': 'Load', 'shown': 'Shown', 'hidden': 'Hidden', 'resized': 'Resized', 'back': 'Back', 'close': 'Close'}
+FORM_EVENTS = ['load', 'shown', 'hidden', 'resized', 'back', 'close']
+# What C# people know them as.
+EVENT_ALSO = {'textchanged': 'changed', 'checkedchanged': 'changed', 'selectedindexchanged': 'changed', 'selecteditemchanged': 'changed', 'valuechanged': 'changed', 'mousedown': 'press', 'mouseup': 'release', 'doubletap': 'twice', 'longclick': 'hold', 'scroll': 'scrolled', 'dropdown': 'open', 'dropdownclosed': 'shut', 'resize': 'resized', 'formclosed': 'close'}
 C_WORDS = set('''auto break case char const continue default do double else enum extern float for goto if inline int long register
 restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false main NULL
 Form Control Handler FormHandler Colour'''.split())
@@ -113,9 +119,13 @@ def name_problem(name, taken=()):
     return f'There is already something called "{name}".' if name in taken else ''
 
 
+WAYS = {'': 'Auto', 'portrait': 'Portrait', 'landscape': 'Landscape', 'portrait-reversed': 'Portrait, reversed', 'landscape-reversed': 'Landscape, reversed'}
+
+
 class Form:
     def __init__(self, name):
-        self.name, self.title, self.size, self.events, self.controls = name, name, (WIDE, HIGH), {}, []
+        self.name, self.title, self.size, self.events, self.controls, self.fullscreen = name, name, (WIDE, HIGH), {}, [], 0
+        self.orientation, self.autorotate = '', 1   # '' : however the phone is held
         self.land = False   # sideways was arranged by hand; else arrange_wide() does it
 
     def control(self, name):
@@ -130,7 +140,7 @@ class Form:
 
     def top2(self):
         """Sideways, where the right half may start: beside a short title, or under a long one."""
-        return 60 if len(self.title) <= 8 else 340
+        return 60 if self.fullscreen or len(self.title) <= 8 else 340
 
     def spot(self, key, w, h, but=None):
         """A free place for something new."""
@@ -198,7 +208,7 @@ class Form:
         wide = self.land or whole
         if whole and not self.land:
             self.arrange_wide()
-        out = [f'form {self.name}', f'  title {quote(self.title)}', f'  size {self.size[0]} {self.size[1]}', *([f'  landscape {LAND[0]} {LAND[1]}'] if wide else [])]
+        out = [f'form {self.name}', f'  title {quote(self.title)}', f'  size {self.size[0]} {self.size[1]}', *([f'  landscape {LAND[0]} {LAND[1]}'] if wide else []), *(['  fullscreen 1'] if self.fullscreen else []), *([f'  orientation {self.orientation}'] if self.orientation else []), *([] if self.autorotate else ['  autorotate 0'])]
         out += [f'  {e} {h}' for e, h in self.events.items() if h]
         for c in self.controls:
             out += ['', f"{c['kind']} {c['name']}"]
@@ -234,12 +244,20 @@ class Form:
                     f.title = (unquote(rest) or [''])[0]
                 elif word == 'size':
                     f.size = tuple(map(int, rest.split()))
+                elif word == 'fullscreen':
+                    f.fullscreen = int(rest)
+                elif word == 'orientation':
+                    f.orientation = rest.strip() if rest.strip() in WAYS else ''
+                elif word == 'autorotate':
+                    f.autorotate = int(rest)
                 elif word == 'landscape':
                     f.land = True
                 elif word in FORM_EVENTS:
                     f.events[word] = rest.strip()
             elif word in ('at', 'wide'):
                 c[word] = list(map(int, rest.split()))
+            elif word == 'click' and c['kind'] == 'textbox':   # Enter came as its Click once
+                c['events']['enter'] = rest.strip()
             elif word in EVENTS:
                 c['events'][word] = rest.strip()
             else:
@@ -285,6 +303,7 @@ class Project:
         self.folder = Path(folder)
         self.name, self.forms, self.start = self.folder.name, {}, ''
         self.tile, self.icon, self.id, self.back = '', '', '', ''   # on the phone: its tile's name and icon, and its folder there
+        self.version, self.about = '', ''   # in an .oap
         try:   # where it stops for the debugger: {form or file: [lines]}
             self.breaks = {f: [int(n) for n in l] for f, l in json.loads((self.folder / 'build/breaks.json').read_text()).items()}
         except (OSError, ValueError, AttributeError, TypeError):
@@ -293,7 +312,7 @@ class Project:
             k, _, v = line.partition(' ')
             if k == 'app':
                 self.name = v.strip()
-            elif k in ('start', 'tile', 'icon', 'id', 'back'):
+            elif k in ('start', 'tile', 'icon', 'id', 'back', 'version', 'about'):
                 setattr(self, k, v.strip())
             elif k == 'form':
                 f = Form.read((self.folder / f'{v.strip()}.form').read_text())
@@ -368,10 +387,11 @@ class Project:
             return []
         w = self.world()
         c = {n: u.c() for n, u in w.units.items()}
+        head = '' if w.problems else w.header()
         if w.problems:
             return [(f'{f}.cs', *rest) for f, *rest in sorted(w.problems)]
         out = self.headers()
-        for p, t in [*((self.folder / f'{n}.c', t) for n, t in c.items()), (out / 'cs_types.h', w.header()), (out / 'cs.gen.c', w.main())]:
+        for p, t in [*((self.folder / f'{n}.c', t) for n, t in c.items()), (out / 'cs_types.h', head), (out / 'cs.gen.c', w.main())]:
             if not p.exists() or p.read_text() != t:
                 p.write_text(t)
         return []
@@ -399,7 +419,7 @@ class Project:
         return f
 
     def save(self):
-        (self.folder / 'app.o2app').write_text('\n'.join([f'app {self.name}', f'id {self.id}', *[f'{k} {getattr(self, k)}' for k in ('tile', 'icon', 'back') if getattr(self, k)], f'start {self.start}', *[f'form {n}' for n in self.forms]]) + '\n')
+        (self.folder / 'app.o2app').write_text('\n'.join([f'app {self.name}', f'id {self.id}', *[f'{k} {getattr(self, k)}' for k in ('tile', 'icon', 'back', 'version', 'about') if getattr(self, k)], f'start {self.start}', *[f'form {n}' for n in self.forms]]) + '\n')
         for n, f in self.forms.items():
             p = self.folder / f'{n}.form'
             t = f.text()
@@ -465,6 +485,14 @@ class Project:
             b.savev(str(self.folder / name), 'png', [], [])
         return name
 
+    def take_picture(self, path):
+        """One from another app: its name here. The same one is not taken twice."""
+        path = Path(path)
+        if not path.exists():
+            return path.name
+        same = next((p.name for p in self.pictures() if p.read_bytes() == path.read_bytes()), None)
+        return same or self.add_picture(path)
+
     def sources(self):
         """Everything to compile, each with its own flags."""
         extra = [p for p in sorted(self.folder.glob('*.c')) if p.stem not in self.forms]
@@ -488,6 +516,8 @@ class Project:
             w = self.world({n: code})
             for u in w.units.values():
                 u.c()
+            if not w.problems:
+                w.header()   # a struct inside of itself shows only there
             return [(f'{f}.cs', *rest) for f, *rest in sorted(w.problems) if f == n]
         r = subprocess.run(['gcc', '-fsyntax-only', '-Wall', '-Wno-format-zero-length', '-fdiagnostics-color=never', '-DO2_IN_' + form, '-I', str(self.headers()), '-I', str(RUNTIME), '-I', str(self.folder), '-x', 'c', '-'],
                            input=f'#line 1 "{form}.c"\n{code}', capture_output=True, text=True, cwd=self.folder)
@@ -526,15 +556,17 @@ def said_problems(said):
     return [(Path(m[1]).name, int(m[2]), int(m[3]), m[4], re.sub(r' \[-W[^\]]*\]$', '', m[5])) for m in re.finditer(r'^(.+?):(\d+):(\d+): (?:fatal )?(error|warning): (.*)$', said, re.M)]
 
 
-def rename_in_code(code, old, new):
-    """Whole words only, and not inside comments or text."""
-    return re.sub(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|\b' + re.escape(old) + r'\b', lambda m: new if m[0] == old else m[0], code, flags=re.S)
+def rename_in_code(code, old, new, kind='c'):
+    """Whole words only, and not inside comments or text; but in C# also in the { } of $"{label1.Text}"."""
+    for i in reversed(names.used(code, old, kind)):
+        code = code[:i] + new + code[i + len(old):]
+    return code
 
 
 def runtime():
     """The shared part, built when it is older than its source."""
     BUILD.mkdir(exist_ok=True)
-    o, src = BUILD / 'o2app.o', [RUNTIME / 'o2app.c', RUNTIME / 'o2app.h', RUNTIME / 'controls.h', RUNTIME / 'world.h', RUNTIME / 'falls.h', RUNTIME / 'media.h', RUNTIME / 'o2app-inside.h', RUNTIME / 'shell/icons.h']
+    o, src = BUILD / 'o2app.o', [p for p in (*RUNTIME.glob('*.[ch]'), *RUNTIME.glob('shell/*.h')) if p.name != 'cs.h']
     if not o.exists() or o.stat().st_mtime < max(p.stat().st_mtime for p in src):
         inc = ['-I', str(RUNTIME), '-I', str(RUNTIME / 'inc/freetype2')]
         subprocess.run(['gcc', '-O2', '-g', '-w', '-fPIE', *inc, '-c', str(RUNTIME / 'o2app.c'), '-o', str(o)], check=True)

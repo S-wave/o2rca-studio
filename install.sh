@@ -119,6 +119,7 @@ main() {
     mv "$T/new" "$to"
 
     ln -sf "$to/studio.sh" "$HOME/.local/bin/o2rca-studio"
+    [ -e "$HOME/.local/bin/o2" ] || ln -s "$to/o2" "$HOME/.local/bin/o2"   # the phone from a terminal: o2 pair, o2 log, o2 push
     menu=$data/applications/o2rca.studio.desktop   # named like the app, so that its window gets the icon
     if [ -e "$menu" ] && ! grep -qF "$to/" "$menu"; then say "Your menu already starts a Studio of your own: left as it is."
     else cat > "$menu" <<D
@@ -132,7 +133,7 @@ Categories=Development;IDE;
 StartupWMClass=o2rca.studio
 D
     fi
-    say "" "Done. O²RCA Studio is in your apps menu." "To remove it: delete $to, ~/.local/bin/o2rca-studio and $menu"
+    say "" "Done. O²RCA Studio is in your apps menu." "To remove it: delete $to, ~/.local/bin/o2rca-studio, ~/.local/bin/o2 and $menu"
     [ -n "${O2_STUDIO_QUIET:-}" ] || { setsid nohup "$to/studio.sh" >/dev/null 2>&1 </dev/null & }
     [ -z "$own" ] || sleep 3
 }

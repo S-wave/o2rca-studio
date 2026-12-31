@@ -29,6 +29,8 @@ static void tf_bk_start(void){
  tf_bk.ready=-1;Typeface*body=tf_load(0),*t=&typefaces[2];if(!body||FT_Init_FreeType(&tf_bk.lib))return;
  t->pixels=calloc(TF_ROOM,TF_ROOM);if(!t->pixels)return;t->h=body->h;t->h.line_height=(body->h.line_height*TF_BACKUP_EM+body->h.em/2)/body->h.em;t->h.baseline=(body->h.baseline*TF_BACKUP_EM+body->h.em/2)/body->h.em;t->h.em=TF_BACKUP_EM;t->h.width=t->h.height=TF_ROOM;t->h.count=0;t->loaded=1;
  const char*base=getenv("O2RCA_FONTDIR");char p[400];if(!base)base="/usr/local/share/o2rca";tf_bk_add(TF_BACKUP_DIR "/NotoSans-Regular.ttf");
+ /* the same font on a PC: Fedora, Debian and Ubuntu */
+ tf_bk_add("/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf");tf_bk_add("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf");
  snprintf(p,sizeof p,"%s/backup.ttf",base);tf_bk_add(p);snprintf(p,sizeof p,"%s/backup-ko.otf",base);tf_bk_add(p);
  int from=tf_bk.n;DIR*d=opendir(TF_BACKUP_DIR);struct dirent*e;
  while(d&&(e=readdir(d))){size_t n=strlen(e->d_name);if(n>12&&!strncmp(e->d_name,"NotoSans",8)&&!strcmp(e->d_name+n-12,"-Regular.ttf")&&strcmp(e->d_name,"NotoSans-Regular.ttf")){snprintf(p,sizeof p,"%s/%s",TF_BACKUP_DIR,e->d_name);tf_bk_add(p);}}

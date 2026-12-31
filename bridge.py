@@ -3,6 +3,9 @@
 It finds a way to the phone by itself: the bridge's own line in the USB cable, the cable's network,
 Wi-Fi, the old ssh, Bluetooth. Whatever it finds stays open for a while, so the next command starts
 at once. Studio uses the same connection.
+
+The first time the two are paired: this computer says what it is called, the phone asks its user, and
+both show the same number. That is done with the cable (or Bluetooth), never over Wi-Fi.
 """
 import base64, glob, json, os, re, select, shlex, socket, subprocess, sys, termios, time, tty
 from pathlib import Path
@@ -18,6 +21,21 @@ REMOTE = os.environ.get('O2DEV_REMOTE', '/usr/local/sbin/o2rca-dev')
 
 class Away(Exception):
     pass
+
+
+def called():
+    """What the phone calls this computer: its own name, or whose it is when that name says nothing."""
+    n = state().get('called') or socket.gethostname().split('.')[0]
+    if n.isdigit():
+        n = ''   # the beginning of an address
+    if n.lower() in ('', 'localhost', 'fedora', 'ubuntu', 'debian', 'archlinux', 'arch', 'linux', 'mint', 'manjaro', 'pc', 'desktop'):
+        n = f"{os.environ.get('USER', 'somebody')}'s {n.capitalize() or 'computer'}"
+    return ' '.join(n.split())[:40]
+
+
+def my_name():
+    """The line before ssh begins, for a phone that is about to ask its user."""
+    return f'o2rca-name {called()}\n'.encode()
 
 
 # ---- the serial line in the cable: packets, as the phone's o2rca-dev.c describes them ----
@@ -61,7 +79,7 @@ def packets(have):
     return out
 
 
-def link_cable(port):
+def link_cable(port, first=b''):
     """Between ssh (stdin, stdout) and the phone's end of the serial line."""
     import fcntl, signal
     signal.signal(signal.SIGHUP, signal.SIG_IGN)   # ssh hangs up on its helper: the phone still has to be told goodbye
@@ -93,6 +111,8 @@ def link_cable(port):
                 heard = now
                 if what == 'h' and words == nonce:
                     up = True
+                    if first:
+                        out += packet('D', me, first)
                 elif what == 'D' and up:
                     back += words
                 elif what == 'C':
@@ -117,11 +137,16 @@ def link_cable(port):
     return 0
 
 
-def link_bluetooth(address):
+def link_bluetooth(address, first=b''):
     s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
     s.settimeout(12)
     s.connect((address, CHANNEL))
+    return pump(s, first)
+
+
+def pump(s, first):
     s.settimeout(None)
+    s.sendall(first)
     while True:
         r, _, _ = select.select([0, s], [], [])
         for one in r:
@@ -187,6 +212,16 @@ def ways():
     return out
 
 
+def naming(way, words):
+    """The same words, but this computer says its name first."""
+    if not state().get('pairing'):
+        return words
+    me = shlex.join([sys.executable, '-I', str(HERE / 'bridge.py')])
+    if way == 'cable network':
+        return ['-o', f'ProxyCommand={me} link net {CABLE_NET} name', words[-1]]
+    return [w + ' name' if w.startswith('ProxyCommand=') else w for w in words]
+
+
 def reachable(name, words):
     """Quick no's, so that a phone that is not there does not take half a minute."""
     if name not in ('cable network', 'wi-fi'):
@@ -228,8 +263,9 @@ def connect(tell=lambda s: None, only=None):
                 if not whose([*ssh, *words[:-1]], words[-1].split('@')[1]):
                     older = True   # it cannot tell its owner's name, so it would turn us away without asking anybody
                     break
-                words = dict(ways()).get(name, words)   # now with the right name
-                tell(f'Look at your phone: it asks whether to let this computer in. Tap Allow if the number there is {code()}.')
+                new = state().get('pairing')
+                words = naming(name, dict(ways()).get(name, words))   # now with the right names, its owner's and this computer's
+                tell(f'Look at your phone: it asks whether to pair with "{called()}". Tap Pair if the number there is {code()}.' if new else f'Look at your phone: it asks whether to let this computer in. Tap Allow if the number there is {code()}.')
             # its long-lived half must not hold on to whoever asked: a pipe would never end
             r = subprocess.run([*ssh, *words, 'true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=(log := open(f'{ROOM}/o2rca-bridge.log', 'w+')))
             log.seek(0)
@@ -250,7 +286,7 @@ def connect(tell=lambda s: None, only=None):
                     if name != 'wi-fi':
                         continue
                     raise Away('The phone does not know this computer any more. Connect it with the cable once.')
-                raise Away('The phone did not let this computer in. Unlock it, try again and tap Allow there.')
+                raise Away('The phone did not let this computer in. Unlock it, try again and tap ' + ('Pair' if state().get('pairing') else 'Allow') + ' there.')
             break
     if not only:
         for w in OLD_WAYS.read_text().splitlines() if OLD_WAYS.exists() else [f'{user()}@{CABLE_NET}']:   # a phone without the bridge, or with it switched off
@@ -285,7 +321,7 @@ def whose(ssh, at):
     r = subprocess.run(['ssh', '-o', 'LogLevel=INFO', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'PreferredAuthentications=none', *ssh[1:], f'o2rca-who@{at}', 'true'], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace')
     # for ssh the first word on a thing counts, so these stand before the usual ones
     if found := re.search(r'^o2rca-owner ([a-z][a-z0-9_-]{0,30})\s*$', r.stderr, re.M):
-        state(user=found[1])
+        state(user=found[1], pairing=bool(re.search(r'^o2rca-pairing ', r.stderr, re.M)))
     return bool(found)
 
 
@@ -303,6 +339,25 @@ def learn(ssh):
         state(**new)
 
 
+def paired():
+    """Has the phone let this computer in, as far as it knows?"""
+    return bool(state().get('known'))
+
+
+def unpair():
+    """Off the phone's list, if it can be reached, and forgotten here. False: the phone still has it on its list."""
+    gone = False
+    if paired():
+        try:
+            gone = subprocess.run([*connect(), f'{REMOTE} do forget {code()}'], stdin=subprocess.DEVNULL, capture_output=True).returncode in (0, 255)   # 255: it threw us out before it could say so
+        except Away:
+            pass
+    subprocess.run(['ssh', *usual('phone'), '-O', 'exit', 'phone'], capture_output=True)
+    for f in (STATE, HOSTS):
+        f.unlink(missing_ok=True)
+    return gone
+
+
 def as_root(ssh):
     """A second connection inside the one there is. The phone decides whether root may (Settings > Developer)."""
     inside = shlex.join([*ssh, REMOTE + ' in'])
@@ -311,7 +366,10 @@ def as_root(ssh):
 
 if __name__ == '__main__' and sys.argv[1:2] == ['link']:
     try:
-        sys.exit(link_cable(sys.argv[3]) if sys.argv[2] == 'cable' else link_bluetooth(sys.argv[3]))
+        first = my_name() if sys.argv[-1] == 'name' else b''
+        if sys.argv[2] == 'net':
+            sys.exit(pump(socket.create_connection((sys.argv[3], PORT), 5), first))
+        sys.exit(link_cable(sys.argv[3], first) if sys.argv[2] == 'cable' else link_bluetooth(sys.argv[3], first))
     except (OSError, termios.error) as e:
         print(e.strerror if isinstance(e, OSError) and e.strerror else e, file=sys.stderr)
         sys.exit(1)

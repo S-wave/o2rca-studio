@@ -4,6 +4,7 @@ src = (Path(__file__).resolve().parent / 'mouse-test.py').read_text().split("cli
 exec(compile(src, 'mouse-test.py', 'exec'))
 def picture(win, name):
     q = Gtk.WidgetPaintable.new(win); sn = Gtk.Snapshot(); q.snapshot(sn, win.get_width(), win.get_height()); win.get_renderer().render_texture(sn.to_node(), None).save_to_png(str(T / name))
+w.save(); w.project = None   # the window counts as empty, or the new app gets one of its own
 w.new_app(); spin(.3); ask, e, go_ = w.asking; picture(ask, 'new.png'); e.set_text('Sharp'); go_(); spin(.6); ok('a new app is in C#', w.project.name == 'Sharp' and w.sharp('form1') and w.project.code_path('form1').read_text().startswith('// form1'))
 f = w.project.forms['form1']; f.add('orcinus', 55, 40); f.add('list', 55, 500); w.project.save(); w.wire(f, f.control('orcinus1'), 'click'); spin(.5); v = w.view('form1'); o = v.offers; t = lambda: w.text('form1')
 ok('its event, in C#: ' + repr(t()[-60:]), 'void orcinus1_click(Control sender)\n{\n\t\n}' in t() and w.pages['code', 'form1'].label.get_text().startswith('form1.cs'))

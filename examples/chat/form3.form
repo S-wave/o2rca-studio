@@ -14,7 +14,7 @@ textbox say
   at 55 2010 840 110
   hint "a message"
   anchor left,right,bottom
-  click send_click
+  enter send_click
 
 round send
   at 910 2005 120 120

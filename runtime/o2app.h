@@ -26,11 +26,12 @@ struct Control {
     int selected, count;       /* list: the chosen row (-1: none), how many rows */
     int interval;              /* timer: milliseconds */
     int size, shade, filled, multiline;
-    int key;                   /* keypad: '0'..'9' '*' '#', or 8 (delete) and 13 (done); media: '<' 'p' '>'; activity: these and more */
+    int letter_width;          /* with HeadingFont: 100 the letters as they are, 0 the narrowest */
+    int key;                   /* keypad: '0'..'9' '*' '#', or 8 (delete) and 13 (done); media: '<' 'p' '>'; activity: these and more; call: see its help */
     char *sub;                 /* the small line: change it with set_sub() */
     double *data; int points;  /* chart, bars, wave: what was added */
     int held;                  /* a finger is on it */
-    int row, row_h;            /* DrawList: the row to draw or to measure */
+    int row, row_h;            /* DrawList: the row to draw or to measure. Lists: the row held or tapped; in Scrolled the first one seen */
     int step, columns;         /* stepper; grid */
     int touch_x, touch_y, touch_down;   /* canvas: where the finger is, inside the canvas */
     int touch2_x, touch2_y, touch2_down;   /* canvas: a second finger */
@@ -38,9 +39,11 @@ struct Control {
     void *tag;                 /* yours */
     /* the rest is the runtime's */
     char **items; int align, heading, icon, anchor, password, dx, dy, dw, dh, lx, ly, lw, lh, only, room, pin, letters, grip, goal, known, stay; double hue[3]; char *unit, *picture, *hint; double *rows_at; Handler on_measure; int face, shown, told, talks; double since, blink, blinks; char *saying; int put[5];
-    double scroll, speed, next; Handler on_click, on_changed, on_tick, on_paint, on_touch, on_pinch;
+    double scroll, speed, next, scroll_was, end_was; Handler on_click, on_changed, on_tick, on_paint, on_touch, on_pinch, on_hold, on_twice, on_press, on_release, on_enter, on_focus, on_leave, on_scrolled, on_end, on_open, on_shut;
 };
-struct Form { const char *name; char *title; int w, h; void *tag; Control **controls; int count; FormHandler on_load, on_close; int loaded, dw, dh, lw, lh; };
+struct Form { const char *name; char *title; int w, h; void *tag; Control **controls; int count; FormHandler on_load, on_close, on_shown, on_hidden, on_resized, on_back; int loaded, dw, dh, lw, lh; int fullscreen; /* 1: no heading and no status bar */ int keep_open; /* set to 1 in the Back event: it stays */
+    int orientation; /* 0: however the phone is held; or one of these */ int autorotate; /* 0: it never turns by itself */ };
+enum { PORTRAIT = 1, LANDSCAPE, PORTRAIT_REVERSED, LANDSCAPE_REVERSED };
 
 void set_text(Control *c, const char *format, ...) __attribute__((format(printf, 2, 3)));
 void set_title(Form *form, const char *format, ...) __attribute__((format(printf, 2, 3)));
@@ -78,6 +81,7 @@ void draw_line(double x0, double y0, double x1, double y1, double thick, Colour 
 void draw_circle(double x, double y, double radius, double thick, Colour c);   /* thick 0: filled */
 void draw_words(int x, int y, int size, Colour c, const char *format, ...) __attribute__((format(printf, 5, 6)));
 int words_width(int size, const char *text);
+void letter_width(int percent);          /* for what is drawn or measured after it in this event, in the heading font (a size with 32 added): 100 as it is, 0 the narrowest */
 void draw_icon(const char *icon, double x, double y, double half, Colour c);
 
 /* ---- drawing: in a Paint event ---- */
@@ -86,10 +90,14 @@ void draw_tone(int tone);                                 /* pictures after this
 int draw_text_block(int x, int y, int w, int most_lines, int size, Colour c, const char *text);   /* several lines; says how high it was */
 int text_block_height(int w, int most_lines, int size, const char *text);
 
+/* ---- a call: the phone's own call screen, over the lock too, with the ring, the status bar, the pull-down panel and Recents.
+ * set_text() who it is, set_sub() a line under it, set_picture() a face; ->value is what it is now, ->checked 1 while the microphone is off.
+ * Say what your side knows: call1->value = CALL_INCOMING. When the user answers or hangs up, value has changed and Changed comes. ---- */
+enum { CALL_NONE, CALL_INCOMING, CALL_CALLING, CALL_RINGING, CALL_ACTIVE, CALL_HELD };
 /* ---- a media activity: what your app plays, on the lock screen, the start screen, in the pull-down panel and on headphones.
  * set_text() its title, set_sub() its artist, set_picture() its cover; ->checked 1 while it plays, ->max and ->value its seconds.
  * With sound_play() it follows that sound by itself. ---- */
-void set_buttons(Control *activity, const char *which);   /* only what your app has: "previous play next seek like shuffle repeat lyrics artist album keep dislike", or "" */
+void set_buttons(Control *activity, const char *which);   /* a call: "mute hold keypad". An activity: only what your app has: "previous play next seek like shuffle repeat lyrics artist album keep dislike", or "" */
 void set_mark(Control *activity, const char *button, int on);   /* a lit heart, shuffle; repeat 0, 1 all, 2 one */
 int mark_of(Control *activity, const char *button);
 void set_album(Control *activity, const char *format, ...) __attribute__((format(printf, 2, 3)));
@@ -100,7 +108,15 @@ typedef void (*Answer)(int ok, const char *text);
 void fetch(const char *url, Answer done);
 void fetch_with(const char *method, const char *url, const char *headers, const char *body, Answer done);   /* headers: one on a line, or NULL */
 void download(const char *url, const char *file, Answer done);
+void fetch_timeout(double seconds);                       /* for the next fetch: how long it may take at most */
 int fetch_status(void);                                   /* 200, 404... in an answer */
+const char *fetch_header(const char *name);               /* in an answer: "content-type", what the server said about it, or NULL. "": all of it, one on a line */
+const void *fetch_piece(int *bytes);                      /* in an answer: what came, when it is not text */
+/* The same, but every piece as soon as it is there. more: 2 the server answers now, fetch_status() and fetch_header() know what,
+ * 1 the next piece of it is text, 0 that was all, and text is "" or what went wrong. fetch_timeout() counts until the answer begins. */
+void fetch_stream(const char *method, const char *url, const char *headers, const char *body, void (*part)(int more, const char *text));
+int fetch_number(void);                                   /* which one was started last */
+void fetch_stop(int number);                              /* it ends with "stopped" */
 void run_command(const char *command, Answer done);       /* the text is what it printed */
 
 /* A program or a connection that stays: heard() gets each line or message. */

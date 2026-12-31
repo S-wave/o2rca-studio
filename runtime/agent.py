@@ -135,17 +135,26 @@ def publish():
         os.replace(new, MINE / name)
     if (HERE / 'files').is_dir():
         shutil.copytree(HERE / 'files', MINE / 'files', dirs_exist_ok=True)
+    (MINE / 'oap').unlink(missing_ok=True)   # from Studio now, not from an .oap
     if shell('tiles ' + JOB['id']) is None:
         say("It is on the phone, but the phone's shell does not know about apps yet. Its tile comes with the shell's update.")
         sys.exit(4)
 
 
+def strip():
+    """For an .oap: without the names and lines that only the debugger reads."""
+    r = subprocess.run(['strip', '-o', str(HERE / 'app.oap'), str(HERE / 'app')], capture_output=True, text=True)
+    if r.returncode:
+        say(r.stderr)
+        sys.exit(3)
+
+
 def remove():
     """The tile and the program go. What the app itself has saved stays."""
-    for name in ('tile', 'app'):
+    for name in ('tile', 'app', 'oap'):
         (MINE / name).unlink(missing_ok=True)
     shell('tiles ' + JOB['id'])
 
 
 for word in sys.argv[1:]:
-    {'build': build, 'run': run, 'publish': publish, 'remove': remove}[word]()
+    {'build': build, 'strip': strip, 'run': run, 'publish': publish, 'remove': remove}[word]()

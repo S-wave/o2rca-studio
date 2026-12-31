@@ -311,7 +311,7 @@ keys: handler sender wire
 An event in the properties holds the name of a function. A double-click writes it for you: `button1_click` for the Click of button1.
 
 - Every function of a control has the form `void name(Control *sender)`. `sender` is the control it happened to.
-- Load and Close of a form: `void name(Form *form)`.
+- Load, Close and the other events of a form: `void name(Form *form)`.
 - Several controls can have the same function. `sender` tells them apart:
 
 ```c
@@ -411,7 +411,7 @@ If you keep what it saved and put the same app on the phone again, it finds ever
 There is room for 24 apps of your own.
 
 # C#: write the same in C#
-keys: c# csharp sharp .cs language string class list mood try catch async await linq interface
+keys: c# csharp sharp .cs language string class list mood try catch async await linq interface using dispose httpclient stringbuilder .net struct tuple yield lock goto operator from select query task.run thread cancel cancellationtoken stream streamreader headers sse
 
 Every form is written in C or in C#, whichever you like, and one app can have both: `form1.cs` beside `form2.c`. You choose when you make an app. For a form that is still empty, right-click its code in the list of files.
 
@@ -495,9 +495,138 @@ async void button1_click(Control sender)
 
 When it does not work, `await` throws, and `catch` gets it. `await Ask("yes,no", "Sure?") == 1` is the first button.
 
+## Something that takes long
+
+`Task.Run` does long work beside the window. The app can be scrolled and tapped meanwhile, and the result comes with `await`. A `CancellationTokenSource` calls it off:
+
+```cs
+CancellationTokenSource stop;
+
+int Primes(int until, CancellationToken token)
+{
+	int found = 0;
+	for (int n = 2; n < until; n++)
+	{
+		token.ThrowIfCancellationRequested();
+		bool prime = true;
+		for (int d = 2; d * d <= n && prime; d++) prime = n % d != 0;
+		if (prime) found++;
+	}
+	return found;
+}
+
+async void button1_click(Control sender)
+{
+	if (stop != null) { stop.Cancel(); return; }   // the second tap calls it off
+	stop = new CancellationTokenSource();
+	try
+	{
+		label1.Text = "counting...";
+		int found = await Task.Run(() => Primes(3000000, stop.Token), stop.Token);
+		label1.Text = found + " of them";
+	}
+	catch (OperationCanceledException) { label1.Text = "called off"; }
+	stop = null;
+}
+```
+
+- It takes turns with the window, every few thousandths of a second. So it does not get faster by starting several, and it may touch `label1` and the rest directly.
+- The turns change inside your own C#. One long call into your own C still holds the window.
+- `new CancellationTokenSource(5000)` calls itself off after 5 seconds. `Task.Delay(1000, stop.Token)` and everything of `HttpClient` take a token too.
+- `Task.WhenAll`, `Task.WhenAny`, `Thread.Sleep`, `Progress<T>`, `SemaphoreSlim`, `Stopwatch` and `lock (something) { }` are there. `await` does not go into a `lock`.
+
 ## When something goes wrong
 
 `try`, `catch`, `finally` and `throw` are as in any C#. `null`, a row that is not there, a wrong number and a division by zero can be caught too. What nobody catches stops the app, with the line and the reason in Output.
+
+## using: closed in any case
+
+What has a `Dispose()` is closed at the end of the `{ }`, also after a `return` or when something went wrong:
+
+```cs
+class Lamp : IDisposable
+{
+	public Lamp() { orcinus1.Say("on"); }
+	public void Dispose() { orcinus1.Say("off"); }
+}
+
+void button1_click(Control sender)
+{
+	using (var lamp = new Lamp())
+	{
+		label1.Text = "bright";
+	}
+	using var other = new Lamp();
+	label1.Text = "until the last }";
+}
+```
+
+At the very top, `using Row = List<string>;` gives something a second name, and with `using static Math;` it is `Sqrt(2)` instead of `Math.Sqrt(2)`. `using System;` does no harm, but is not needed. Long names such as `System.Text.StringBuilder` work as well.
+
+## The internet, as in .NET
+
+`Fetch()` is the short way. `HttpClient` works too, so what you find elsewhere can stay as it is:
+
+```cs
+HttpClient client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+
+async void button1_click(Control sender)
+{
+	try
+	{
+		using var ask = new HttpRequestMessage(HttpMethod.Post, "https://httpbin.org/post");
+		ask.Headers.Add("X-Title", "my app");
+		ask.Content = new StringContent("{\"n\": 1}", Encoding.UTF8, "application/json");
+		using var answer = await client.SendAsync(ask);
+		string text = await answer.Content.ReadAsStringAsync();
+		label1.Text = answer.IsSuccessStatusCode ? text : "error " + (int)answer.StatusCode;
+	}
+	catch (TaskCanceledException) { label1.Text = "it took too long"; }
+	catch (Exception e) { label1.Text = e.Message; }
+}
+```
+
+There are also `GetStringAsync`, `GetAsync`, `PostAsync`, `PutAsync`, `PatchAsync`, `DeleteAsync`, `DefaultRequestHeaders`, `BaseAddress` and `FormUrlEncodedContent`.
+
+What the server says about its answer is in `answer.Headers` and `answer.Content.Headers`:
+
+```cs
+async void button1_click(Control sender)
+{
+	using var client = new HttpClient();
+	using var answer = await client.GetAsync("https://example.com");
+	label1.Text = answer.Content.Headers.ContentType.MediaType;
+	if (answer.Headers.TryGetValues("Server", out var all)) label1.Text += " from " + string.Join(", ", all);
+	foreach (var h in answer.Headers) list1.Items.Add(h.Key + ": " + string.Join(", ", h.Value));
+}
+```
+
+**Word by word.** With `ResponseHeadersRead` you do not wait for the whole answer. Each line is there as soon as it comes, the way an AI writes:
+
+```cs
+async IAsyncEnumerable<string> Lines(string url, string question)
+{
+	using var client = new HttpClient();
+	using var ask = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(question, Encoding.UTF8, "application/json") };
+	using var answer = await client.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead);
+	answer.EnsureSuccessStatusCode();
+	using var reader = new StreamReader(await answer.Content.ReadAsStreamAsync());
+	while (await reader.ReadLineAsync() is string line)
+		if (line.StartsWith("data: ")) yield return line.Substring(6);
+}
+
+async void button1_click(Control sender)
+{
+	label1.Text = "";
+	await foreach (var piece in Lines("https://example.com/chat", "{\"stream\": true}"))
+	{
+		if (piece == "[DONE]") break;
+		label1.Text += piece;
+	}
+}
+```
+
+`GetStreamAsync`, `ReadAsByteArrayAsync` and `Stream.ReadAsync` are there for what is not text. `StreamReader`, `StreamWriter`, `FileStream`, `MemoryStream`, `File.ReadAllLines` and `File.ReadAllBytes` work on files as well.
 
 ## Your own C
 
@@ -525,13 +654,17 @@ void button1_click(Control sender)
 
 ## What there is
 
-- Types: `int long double bool char byte string object`, `int?`, arrays, also `int[,]`, `List`, `Dictionary`, `Stack`, `Queue`, `HashSet`, `DateTime`, `TimeSpan`, `enum`, `delegate`, `Func`, `Action`.
-- Classes that extend others, `abstract`, `virtual`, `override`, interfaces, properties with a `get` and `set` of their own, `event`, `static`, and generics of your own, `class Node<T>`.
+- Types: `int long double float bool char string object`, all the other numbers from `sbyte` to `ulong`, `int?`, arrays, also `int[,]`, `List`, `Dictionary`, `Stack`, `Queue`, `HashSet`, `StringBuilder`, `DateTime`, `TimeSpan`, `enum`, `delegate`, `Func`, `Action`.
+- Classes that extend others, `abstract`, `virtual`, `override`, interfaces, properties with a `get` and `set` of their own, `this[int i]`, your own operators such as `operator +`, `event`, `static`, and generics of your own, `class Node<T>`.
 - `=>` with everything around it, methods inside methods, several methods with one name, `out`, `ref`, `params`, `name: value`, `(this string s)`.
 - `?.`, `??`, `is`, `as`, `switch` with `=>`, `foreach`, `$"..."`.
-- LINQ on every list: `Where`, `Select`, `OrderBy`, `ThenBy`, `GroupBy`, `Sum`, `First`, `Any` and the others.
+- `struct`: a value of its own. `b = a` makes a copy, and so does handing it to a method.
+- Tuples: `(string name, int age) who = ("Ada", 36);`, `var (a, b) = Both();`, `(a, b) = (b, a);`, also as the key of a `Dictionary`. `new { Name = "Ada", Age = 36 }` too.
+- LINQ on every list: `Where`, `Select`, `OrderBy`, `ThenBy`, `GroupBy`, `Sum`, `First`, `Any` and the others. It is worked out when you go through it, so `.ToList()` keeps what is there now. Also written as a question: `from s in songs where s.Year > 1990 orderby s.Name select s.Name`.
+- `yield return` in a method that gives `IEnumerable<...>`, and `foreach` over classes with a `GetEnumerator()`.
+- `goto`, `goto case`, `lock`.
 - `button1.Click += ...` for one more method on an event.
-- Not there: tuples `(a, b)`, `yield`, `lock`, `goto`, `using (...)`, `from x in ...`, `Task.Run`, your own operators. A `struct` is a class here. LINQ works at once, not only when you look at it. Studio says so where it stands.
+- Not there: packages from NuGet, because there is no .NET underneath. `decimal` counts like `double`, so for money count in whole cents. What else is missing, Studio says where it stands.
 
 > Memory cleans itself up between two events.
 
@@ -575,6 +708,7 @@ Only inside a Paint event. x, y count from the upper left corner of the canvas o
 | `draw_circle(x, y, radius, thick, c)` | a ring; thick 0 fills it | `draw_circle(200, 200, 60, 0, grey(255));` |
 | `draw_words(x, y, size, c, ...)` | one line of text; its letters are 8 times size high | `draw_words(20, 40, 6, grey(255), "%d points", 12);` |
 | `words_width(size, text)` | how wide that would be | `int wide = words_width(6, "hello");` |
+| `letter_width(percent)` | how wide the letters of the heading font are in what comes after it, until the event ends; a size with 32 added is that font | `letter_width(22); draw_words(20, 40, 9 + 32, grey(255), "flipper zero");` |
 | `draw_text_block(x, y, w, lines, size, c, text)` | a text over several lines; gives back how high it was | `draw_text_block(20, 40, 600, 3, 5, grey(170), "A longer text");` |
 | `text_block_height(w, lines, size, text)` | how high it would be, without drawing | `int high = text_block_height(600, 3, 5, "A longer text");` |
 | `draw_icon(icon, x, y, half, c)` | an icon around the middle x, y; `half` is half its size | `draw_icon("heart", 200, 200, 50, grey(255));` |
@@ -589,7 +723,13 @@ keys: reference
 | `fetch(url, done)` | gets a page or data | `fetch("https://example.com", done);` |
 | `fetch_with(method, url, headers, body, done)` | the same with `"POST"` and so on. Headers one on a line, or `NULL`; body or `NULL` | `fetch_with("POST", "https://example.com", NULL, "a=1", done);` |
 | `download(url, file, done)` | straight into a file | `download("https://example.com/a.mp3", data_file("a.mp3"), done);` |
+| `fetch_timeout(seconds)` | for the next fetch: how long it may take at most. After that `ok` is 0 | `fetch_timeout(10);` |
 | `fetch_status()` | inside the answer: 200, 404... | `toast("%d", fetch_status());` |
+| `fetch_header(name)` | inside the answer: what the server said about it, or `NULL`. `""` is all of it, one on a line | `const char *left = fetch_header("x-ratelimit-remaining");` |
+| `fetch_piece(&bytes)` | inside the answer: what came, when it is not text | `int n; const void *d = fetch_piece(&n);` |
+| `fetch_stream(method, url, headers, body, part)` | the answer piece by piece. `part(more, text)`: 2 it begins, 1 a piece, 0 the end | `fetch_stream("GET", "https://example.com", NULL, NULL, done);` |
+| `fetch_number()` | which fetch was started last | `int mine = fetch_number();` |
+| `fetch_stop(number)` | calls it off. Its answer is then "stopped" | `fetch_stop(fetch_number());` |
 | `run_command(command, done)` | a line for the Linux shell; text is what it printed, ok whether it went well | `run_command("uname -r", done);` |
 | `start_program(command, heard, ended)` | one that stays. `heard(l, line)` for each line it prints, `ended(l)` when it is over | `Link *ping = start_program("ping 127.0.0.1", heard, ended);` |
 | `start_python(file, heard, ended)` | the same with a Python file from `files` | `Link *helper = start_python("helper.py", heard, ended);` |
@@ -632,7 +772,7 @@ keys: reference
 | `sound_length()` | how long it is, in seconds | `int all = sound_length();` |
 | `sound_level()` | how loud it is right now, 0 to 100 | `chart_add(wave1, sound_level());` |
 | `on_sound_end(ended)` | `ended(ok)` when it is over; ok 0: it could not be played | `on_sound_end(over);` |
-| `set_buttons(activity, which)` | which buttons your app has, `""` for none | `set_buttons(activity1, "previous play next seek");` |
+| `set_buttons(activity, which)` | which buttons your app has, `""` for none; a call has `mute hold keypad` | `set_buttons(activity1, "previous play next seek");` |
 | `set_mark(activity, button, on)` | lights a button: like, shuffle; repeat 1 all, 2 one | `set_mark(activity1, "like", 1);` |
 | `mark_of(activity, button)` | whether it is lit | `if (mark_of(activity1, "like")) toast("liked");` |
 | `set_album(activity, ...)` | the album under the artist | `set_album(activity1, "Greatest Hits");` |
@@ -695,10 +835,11 @@ Read and change them with `->`. After your function the form is drawn anew.
 | `count` | how many rows it has | `toast("%d rows", list1->count);` |
 | `interval` | timer: milliseconds from one tick to the next | `timer1->interval = 500;` |
 | `size` | how big the letters are, 3 to 16 | `label1->size = 12;` |
+| `letter_width` | of the heading font: 100 as it is, 0 the narrowest | `label1->letter_width = 40;` |
 | `shade` | 0 black to 255 white | `label1->shade = 120;` |
 | `filled` | 1: white with black words | `button1->filled = 1;` |
 | `multiline` | 1: Enter makes a new line | `textbox1->multiline = 1;` |
-| `key` | the key that was tapped: `'0'` to `'9'`, `'*'`, `'#'`, 8 delete, 13 done; Media `'<'`, `'p'`, `'>'`; an activity has more | `if (keypad1->key == 13) toast("done");` |
+| `key` | the key that was tapped: `'0'` to `'9'`, `'*'`, `'#'`, 8 delete, 13 done; Media `'<'`, `'p'`, `'>'`; an activity and a call have more | `if (keypad1->key == 13) toast("done");` |
 | `data` | the numbers in a chart | `toast("%.1f", chart1->data[0]);` |
 | `points` | how many numbers are in a chart | `toast("%d values", chart1->points);` |
 | `held` | 1 while a finger is on it | `if (!seek1->held) seek1->value = 30;` |

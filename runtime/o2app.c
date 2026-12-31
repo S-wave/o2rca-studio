@@ -34,8 +34,8 @@
 #include "shell/typeface-backup.h"
 #include "shell/emoji.h"
 
-enum { K_LABEL, K_BUTTON, K_TILE, K_SWITCH, K_SLIDER, K_TEXTBOX, K_LIST, K_PROGRESS, K_CANVAS, K_TIMER, K_ROW, K_ROUND, K_TOGGLE, K_CHECK, K_RADIO, K_TABS, K_CHOICE, K_STEPPER, K_KEYPAD, K_PINDOTS, K_SEEK, K_MEDIA, K_BLOCKS, K_COLOUR, K_FACT, K_ICON, K_PICTURE, K_RING, K_CHART, K_BARS, K_WAVE, K_CHAT, K_LOG, K_SIGNAL, K_BATTERY, K_FACE, K_BADGE, K_LINE, K_CARD, K_GRID, K_LYRICS, K_DRAWLIST, K_ACTIVITY, K_ORCINUS, K_ALL };
-static const char *const kinds[K_ALL] = {"label", "button", "tile", "switch", "slider", "textbox", "list", "progress", "canvas", "timer", "row", "round", "toggle", "check", "radio", "tabs", "choice", "stepper", "keypad", "pindots", "seek", "media", "blocks", "colour", "fact", "icon", "picture", "ring", "chart", "bars", "wave", "chat", "log", "signal", "battery", "face", "badge", "line", "card", "grid", "lyrics", "drawlist", "activity", "orcinus"};
+enum { K_LABEL, K_BUTTON, K_TILE, K_SWITCH, K_SLIDER, K_TEXTBOX, K_LIST, K_PROGRESS, K_CANVAS, K_TIMER, K_ROW, K_ROUND, K_TOGGLE, K_CHECK, K_RADIO, K_TABS, K_CHOICE, K_STEPPER, K_KEYPAD, K_PINDOTS, K_SEEK, K_MEDIA, K_BLOCKS, K_COLOUR, K_FACT, K_ICON, K_PICTURE, K_RING, K_CHART, K_BARS, K_WAVE, K_CHAT, K_LOG, K_SIGNAL, K_BATTERY, K_FACE, K_BADGE, K_LINE, K_CARD, K_GRID, K_LYRICS, K_DRAWLIST, K_ACTIVITY, K_ORCINUS, K_CALL, K_ALL };
+static const char *const kinds[K_ALL] = {"label", "button", "tile", "switch", "slider", "textbox", "list", "progress", "canvas", "timer", "row", "round", "toggle", "check", "radio", "tabs", "choice", "stepper", "keypad", "pindots", "seek", "media", "blocks", "colour", "fact", "icon", "picture", "ring", "chart", "bars", "wave", "chat", "log", "signal", "battery", "face", "badge", "line", "card", "grid", "lyrics", "drawlist", "activity", "orcinus", "call"};
 enum { A_LEFT = 1, A_TOP = 2, A_RIGHT = 4, A_BOTTOM = 8 };
 #define ROW 104
 #define DESIGN_W 1080
@@ -46,7 +46,8 @@ static void veil(void); static int PW = DESIGN_W, PH = DESIGN_H; static double Z
 static int clip_x0, clip_y0, clip_x1, clip_y1, org_x, org_y;
 static Form *stack[16]; static int depth, designing, dirty = 1, leaving;
 static Control *doing;   /* whose turn it is: for crash reports */
-static void painted(Control *c) { Control *was = doing; doing = c; c->on_paint(c); doing = was; }
+static void width_of(int percent);
+static void painted(Control *c) { Control *was = doing; doing = c; width_of(100); c->on_paint(c); width_of(100); doing = was; }
 static int in_fd = 3, out_fd = 4, phone, unseen, cover[3];
 static Control *held, *focus; static int hx, hy, sx, sy, moved, back_held; static double scroll0, last_t; static int last_y;
 static char box[1024], box_words[130]; static int box_due, box_on, box_held, box_count; static char box_label[3][40]; static void (*box_answer)(int);
@@ -57,7 +58,7 @@ static void say(const char *f, ...) { char s[1400]; va_list a; va_start(a, f); i
 
 /* ---- on the phone nothing is drawn here: what is on the page goes into a list, and the shell draws it
  * with what it draws its own pages with (own-app-ui.h there: ua_replay). Places are 1080 across. ---- */
-enum { UD_BOX = 1, UD_WORDS, UD_ICON, UD_PATH, UD_FILL, UD_RING, UD_CLIP, UD_PICTURE, UD_HEAD, UD_HELD, UD_VEIL };
+enum { UD_BOX = 1, UD_WORDS, UD_ICON, UD_PATH, UD_FILL, UD_RING, UD_CLIP, UD_PICTURE, UD_HEAD, UD_HELD, UD_VEIL, UD_WIDE };
 #define LIST_MOST 131072
 static uint32_t *list; static int list_n, list_room, list_waits, list_clip[4];
 static void put_raw(int what, const float *q, int n, uint32_t c, const char *text) {
@@ -119,7 +120,8 @@ static void vg_path(double cx, double cy, double s, double th, int closed, uint3
             int a = e ? j : i, o = e ? (j + 1) % n : (i + n - 1) % n; if (!closed && (a == 0 || a == n - 1)) continue;
             double ux = e ? q[2 * o] - q[2 * a] : q[2 * a] - q[2 * o], uy = e ? q[2 * o + 1] - q[2 * a + 1] : q[2 * a + 1] - q[2 * o + 1], U = hypot(ux, uy); if (U < 1e-9) continue;
             double cs = (ux * dx + uy * dy) / U, t2 = cs > -1 ? sqrt((1 - cs) / (1 + cs)) : 9;
-            if (t2 < 1.02) { double go = h * t2; if (e) { bx += dx * go; by += dy * go; } else { ax -= dx * go; ay -= dy * go; } }
+            if (t2 < 1.02) { double go = fmax(h * t2, .9);   /* always a little over the other piece: no seam */
+                if (e) { bx += dx * go; by += dy * go; } else { ax -= dx * go; ay -= dy * go; } }
             else { dot[nd][0] = e ? bx : ax; dot[nd++][1] = e ? by : ay; if (nd > 60) nd = 60; }
         }
         g[k][0] = ax; g[k][1] = ay; g[k][2] = bx; g[k++][3] = by;
@@ -178,47 +180,64 @@ static int glyph_of(unsigned cp, unsigned role, Typeface **face, unsigned *fr) {
     return i;
 }
 /* A letter in one size, at one of four places inside a dot each way: drawn once, kept. */
-typedef struct { int fr, i, fx, fy, w, h; float k; uint8_t *px; } Letter;
+typedef struct { int fr, i, fx, fy, w, h; float k, wide; uint8_t *px; } Letter;
+/* A narrower letter (typeface.h) has its bars cut: which place of the drawn one stands u from its left. */
+static double letter_from(int i, double u, double left) {
+    double at = 0, from = 0; for (int n = 0; n < TF_BARS && tf_bar[i][n].run; n++) { double run = tf_bar[i][n].run, whole = tf_bar[i][n].at - from, b = run * left;
+        if (u < at + whole) return from + u - at; at += whole; if (u < at + b) return tf_bar[i][n].at + run * (1 - left) / 2 + u - at; at += b; from = tf_bar[i][n].at + run; }
+    return from + u - at;
+}
 static const Letter *letter(const Typeface *t, int fr, int i, double kz, double gx, double gy, int *ax, int *ay) {
+    double less = tf_less((unsigned)fr, i), left = less > 0 ? 1 - less / tf_bars[i] : 1;
     static Letter kept[4096]; int qx = (int)floor(gx * 4 + .5), qy = (int)floor(gy * 4 + .5); *ax = qx >> 2; *ay = qy >> 2; qx &= 3; qy &= 3; const TypefaceGlyph *g = &t->glyphs[i];
-    unsigned at = ((unsigned)i * 2654435761u ^ (unsigned)(kz * 4096) * 40503u ^ (unsigned)(fr * 16 + qy * 4 + qx) * 977u) % 4096; Letter *l = &kept[at]; if (l->px && l->fr == fr && l->i == i && l->fx == qx && l->fy == qy && l->k == (float)kz) return l;
-    double x0 = qx / 4., y0 = qy / 4.; int w = (int)ceil(x0 + g->w * kz), h = (int)ceil(y0 + g->h * kz); if (w < 1 || h < 1 || w > 2000 || h > 2000) return NULL; free(l->px); *l = (Letter){fr, i, qx, qy, w, h, (float)kz, malloc((size_t)w * h)}; if (!l->px) return NULL;
-    for (int j = 0; j < h; j++) for (int q = 0; q < w; q++) { unsigned sum = 0; for (int m = 0; m < 9; m++) { int u = (int)floor((q + (m % 3 + .5) / 3 - x0) / kz), v = (int)floor((j + (m / 3 + .5) / 3 - y0) / kz); if (u >= 0 && v >= 0 && u < g->w && v < g->h) sum += t->pixels[(size_t)(g->y + v) * t->h.width + (size_t)(g->x + u)]; } l->px[(size_t)j * w + q] = (uint8_t)(sum / 9); }
+    unsigned at = ((unsigned)i * 2654435761u ^ (unsigned)(kz * 4096) * 40503u ^ (unsigned)(fr * 16 + qy * 4 + qx) * 977u ^ (unsigned)(left * 1000) * 7919u) % 4096; Letter *l = &kept[at]; if (l->px && l->fr == fr && l->i == i && l->fx == qx && l->fy == qy && l->k == (float)kz && l->wide == (float)left) return l;
+    double x0 = qx / 4., y0 = qy / 4.; int w = (int)ceil(x0 + (g->w - less) * kz), h = (int)ceil(y0 + g->h * kz); if (w < 1 || h < 1 || w > 2000 || h > 2000) return NULL; free(l->px); *l = (Letter){fr, i, qx, qy, w, h, (float)kz, (float)left, malloc((size_t)w * h)}; if (!l->px) return NULL;
+    for (int j = 0; j < h; j++) for (int q = 0; q < w; q++) { unsigned sum = 0; for (int m = 0; m < 9; m++) { int u = (int)floor((q + (m % 3 + .5) / 3 - x0) / kz), v = (int)floor((j + (m / 3 + .5) / 3 - y0) / kz); if (u < 0 || v < 0 || v >= g->h) continue; const uint8_t *row = t->pixels + (size_t)(g->y + v) * t->h.width + (size_t)g->x; if (less <= 0) { if (u < g->w) sum += row[u]; continue; }
+        int from = (int)floor(letter_from(i, (q + (m % 3 + .5) / 3 - x0) / kz, left)); if (from >= 0 && from < g->w) sum += row[from]; } l->px[(size_t)j * w + q] = (uint8_t)(sum / 9); }
     return l;
 }
+static double wide_said = 1;   /* the letters' width the shell knows of, in this picture */
 static double letters(double x, double y, int scale, const char *s, size_t n, Colour c, int show) {
     unsigned role = tf_role((unsigned)scale), sz = tf_scale((unsigned)scale); double pen = 0, right = 0; const char *end = s + n;
     if (!tf_load(0)) return 0;
-    if (phone && show) { char one[2048]; snprintf(one, sizeof one, "%.*s", (int)(n < sizeof one ? n : sizeof one - 1), s); while (*one && !utf8_whole(one)) one[strlen(one) - 1] = 0; if (*one) PUT(UD_WORDS, c, one, (float)(x - VX), (float)(y - VY), (float)scale); show = 0; }
+    if (phone && show) { char one[2048]; snprintf(one, sizeof one, "%.*s", (int)(n < sizeof one ? n : sizeof one - 1), s); while (*one && !utf8_whole(one)) one[strlen(one) - 1] = 0; if (role && tf_width != wide_said) { PUT(UD_WIDE, 0, NULL, (float)tf_width); wide_said = tf_width; } if (*one) PUT(UD_WORDS, c, one, (float)(x - VX), (float)(y - VY), (float)scale); show = 0; }
     while (s < end && *s) {
         const char *e; int em = (unsigned char)*s >= 0xe2 ? emoji_match(s, &e) : -1; if (em >= 0) { const char *one = s; unsigned cp = utf8_next(&one); if (one == e && cp < 0x1f000 && tf_index(tf_load(0), cp) >= 0) em = -1; }
         if (em >= 0) { int cell = show ? em_want(em) : -1; double wh = 8. * sz, dw = wh * Z; int ex = dot_x(x + pen), ey = dot_y(y);
             if (cell >= 0) for (int j = 0; j < (int)dw; j++) for (int i = 0; i < (int)dw; i++) { int u = (int)(i * EM_CELL / dw), v = (int)(j * EM_CELL / dw); blend(ex + i, ey + j, c, em_cell[cell].px[v * EM_CELL + u] / 255.); }
             pen += wh; if (pen > right) right = pen; s = e; continue; }
         unsigned cp = utf8_next(&s), fr; Typeface *t; int i = glyph_of(cp, role, &t, &fr); if (i < 0) continue;
-        TypefaceGlyph *g = &t->glyphs[i]; double k = 8. * sz / t->h.line_height;
-        if (show && tf_pixels(t, fr) && g->w > 0) {
+        TypefaceGlyph *g = &t->glyphs[i]; double k = 8. * sz / t->h.line_height, less = tf_less(fr, i);
+        if (show && less > 0 && tf_slope[i]) { float q[64]; int n_, round_; for (int part_ = 0; (n_ = tf_stroke(g->code, less, part_, q, &round_)); part_++) vg_path(x + pen + g->left * k, y + g->top * k, k, TF_STROKE * k, round_, c, q, n_); }
+        else if (show && tf_pixels(t, fr) && g->w > 0) {
             double kz = k * Z, gx = (x + pen + g->left * k - VX) * Z, gy = (y + g->top * k - VY) * Z; const Letter *l = NULL; int ax, ay;
-            if (gx > clip_x1 || gy > clip_y1 || gx + g->w * kz < clip_x0 || gy + g->h * kz < clip_y0) {} else if ((l = letter(t, (int)fr, i, kz, gx, gy, &ax, &ay)) && l->px) for (int j = ay < clip_y0 ? clip_y0 : ay; j < ay + l->h && j < clip_y1; j++) { const uint8_t *m = l->px + (size_t)(j - ay) * l->w - ax; uint32_t *to = px + (size_t)j * PW; for (int q = ax < clip_x0 ? clip_x0 : ax; q < ax + l->w && q < clip_x1; q++) if (m[q] == 255) to[q] = c | 0xff000000u; else if (m[q]) blend(q, j, c, m[q] / 255.); }
+            if (gx > clip_x1 || gy > clip_y1 || gx + (g->w - less) * kz < clip_x0 || gy + g->h * kz < clip_y0) {} else if ((l = letter(t, (int)fr, i, kz, gx, gy, &ax, &ay)) && l->px) for (int j = ay < clip_y0 ? clip_y0 : ay; j < ay + l->h && j < clip_y1; j++) { const uint8_t *m = l->px + (size_t)(j - ay) * l->w - ax; uint32_t *to = px + (size_t)j * PW; for (int q = ax < clip_x0 ? clip_x0 : ax; q < ax + l->w && q < clip_x1; q++) if (m[q] == 255) to[q] = c | 0xff000000u; else if (m[q]) blend(q, j, c, m[q] / 255.); }
         }
-        double edge = pen + (g->left + g->w) * k; if (edge > right) right = edge; pen += g->advance / 64. * k;
+        double edge = pen + (g->left + g->w - less) * k; if (edge > right) right = edge; pen += (g->advance / 64. - less) * k + tf_gap(role, cp, sz);
     }
     return right > pen ? right : pen;
 }
 int words_width(int size, const char *s) { return (int)(letters(0, 0, size, s, strlen(s), 0, 0) + .999); }
 static void words(int x, int y, int size, const char *s, Colour c) { letters(x + org_x, y + org_y, size, s, strlen(s), c, 1); }
-static int fit(int size, const char *s, int w) { int role = size >= 34; if (role) size -= 32; while (size > 2 && words_width(size + 32 * role, s) > w) size--; return size + 32 * role; }
+/* The wide letters of headings have a width of their own: 100 as they were drawn, 0 the narrowest (LetterWidth). What is too long for its place gets narrower first, then smaller. */
+static double own_width = 1; static void width_of(int percent) { own_width = tf_width = percent < 0 ? 0 : percent > 100 ? 1 : percent / 100.; }
+void letter_width(int percent) { width_of(percent); }
+static void narrower(int size, const char *s, int w) {
+    tf_width = own_width; int all = words_width(size, s); if (all <= w || own_width <= .2) return; tf_width = .2; int none = words_width(size, s); if (none < w && all > none) tf_width = .2 + (own_width - .2) * (w - 1. - none) / (all - none);
+}
+static int fit(int size, const char *s, int w) { int role = size >= 34; if (role) narrower(size, s, w); if (role) size -= 32; while (size > 2 && words_width(size + 32 * role, s) > w) size--; return size + 32 * role; }
 static void words_cut(int x, int y, int w, int size, const char *s, Colour c) {   /* what does not fit ends in dots */
     if (words_width(size, s) <= w) { words(x, y, size, s, c); return; } char t[600]; snprintf(t, sizeof t - 4, "%s", s);
     do utf8_erase(t); while (*t && words_width(size, t) + words_width(size, "...") > w); strcat(t, "..."); words(x, y, size, t, c);
 }
 /* Lines at blanks. draw 0: only how many. */
+#include "textbox.h"
 static int paragraph(int x, int y, int w, int most, int size, int align, const char *s, Colour c, int draw) {
-    int lines = 0, lh = (size >= 34 ? size - 32 : size) * 8 + 6;
+    int lines = 0, lh = box_step(size);
     while (*s && lines < most) {
-        const char *at = s, *cut = NULL, *end; while (*at && *at != '\n') { const char *was = at; utf8_next(&at); if (letters(0, 0, size, s, (size_t)(at - s), 0, 0) > w && was > s) { at = was; break; } if (*was == ' ') cut = was; }
-        end = at; if (*at && *at != '\n' && cut) end = cut; if (draw) { double tw = align ? letters(0, 0, size, s, (size_t)(end - s), 0, 0) : 0; letters(org_x + x + (align == 1 ? (w - tw) / 2 : align == 2 ? w - tw : 0), org_y + y + lines * lh, size, s, (size_t)(end - s), c, 1); }
-        lines++; s = end; if (*s == '\n' || (*s == ' ' && end == cut)) s++;
+        const char *next, *end = line_end(s, w, size, &next);
+        if (draw) { double tw = align ? letters(0, 0, size, s, (size_t)(end - s), 0, 0) : 0; letters(org_x + x + (align == 1 ? (w - tw) / 2 : align == 2 ? w - tw : 0), org_y + y + lines * lh, size, s, (size_t)(end - s), c, 1); }
+        lines++; s = next;
     }
     return lines * lh;
 }
@@ -231,7 +250,7 @@ void draw_icon(const char *name, double x, double y, double s, Colour c) { int i
 
 /* ---- controls ---- */
 static char *formatted(const char *f, va_list a) { char *s = NULL; if (vasprintf(&s, f, a) < 0) s = strdup(""); return s; }
-void set_text(Control *c, const char *f, ...) { va_list a; va_start(a, f); char *s = formatted(f, a); va_end(a); free(c->text); c->text = s; dirty = 1; }
+void set_text(Control *c, const char *f, ...) { va_list a; va_start(a, f); char *s = formatted(f, a); va_end(a); if (c == focus) { size_t n = strlen(s); if (caret >= strlen(c->text) || caret > n) caret = n; while (caret && ((unsigned char)s[caret] & 192) == 128) caret--; } free(c->text); c->text = s; dirty = 1; }
 void set_title(Form *w, const char *f, ...) { va_list a; va_start(a, f); char *s = formatted(f, a); va_end(a); free(w->title); w->title = s; dirty = 1; }
 void list_add(Control *l, const char *f, ...) { va_list a; va_start(a, f); char *s = formatted(f, a); va_end(a); char **n = realloc(l->items, (size_t)(l->count + 1) * sizeof *n); if (!n) { free(s); return; } l->items = n; n[l->count++] = s; dirty = 1; }
 void list_clear(Control *l) { for (int i = 0; i < l->count; i++) free(l->items[i]); free(l->items); l->items = NULL; l->count = 0; l->selected = -1; l->scroll = l->speed = 0; dirty = 1; }
@@ -242,14 +261,18 @@ void message_box(const char *f, ...) { va_list a; va_start(a, f); vsnprintf(box,
 void ask(void (*answer)(int), const char *buttons, const char *f, ...) { va_list a; va_start(a, f); vsnprintf(box, sizeof box, f, a); va_end(a); box_buttons(buttons, answer); }
 static void box_close(int i) { void (*f)(int) = box_answer; box_on = box_held = 0; box_answer = NULL; dirty = 1; if (f) f(i); }
 static Form *top(void) { return depth ? stack[depth - 1] : NULL; }
-static void focus_on(Control *c) { if (c == focus) return; focus = c; say("keyboard %d\n", c != NULL); dirty = 1; }
+static void call(Handler h, Control *c);
+static void focus_on(Control *c) { if (c == focus) return; Control *was = focus; focus = c; if (c) { caret = strlen(c->text); box_up = 0; } say("keyboard %d\n", c != NULL); dirty = 1; if (was) call(was->on_leave, was); if (c && c == focus) call(c->on_focus, c); }
 
 static void call(Handler h, Control *c) { Control *was = doing; doing = c; if (h) h(c); doing = was; dirty = 1; }
 #include "world.h"
 #include "controls.h"
 #include "media.h"
-static void draw_control(Control *c) {
-    int x = c->x, y = c->y, w = c->w, h = c->h, press = c == held && !moved && c->enabled; if (w < 1 || h < 1 || c->kind == K_TIMER || c->kind == K_ACTIVITY) return;
+#include "calls.h"
+static void draw_control_(Control *c);
+static void draw_control(Control *c) { width_of(c->heading ? c->letter_width : 100); draw_control_(c); width_of(100); }
+static void draw_control_(Control *c) {
+    int x = c->x, y = c->y, w = c->w, h = c->h, press = c == held && !moved && c->enabled; if (w < 1 || h < 1 || c->kind == K_TIMER || c->kind == K_ACTIVITY || c->kind == K_CALL) return;
     Colour black = grey(0), ink = grey(c->enabled ? c->shade : c->shade * 45 / 100), dim = grey(c->enabled ? 150 : 80); char *s = c->text ? c->text : ""; int size = c->size + (c->heading ? 32 : 0); if (draw_more(c, press, ink, dim)) return;
     switch (c->kind) {
     case K_LABEL: paragraph(x, y, w, h / (c->size * 8 + 6) > 0 ? h / (c->size * 8 + 6) : 1, size, c->align, s, ink, 1); break;
@@ -261,10 +284,10 @@ static void draw_control(Control *c) {
     case K_PROGRESS: { int my = y + h / 2; if (c->value < 0) { double now = seconds(); for (int i = 0; i < 5; i++) { double u = fmod(now * .55 - i * .07 + 1., 1.) * 1.35; if (u < 1) draw_box(x + (int)((u + .09 * sin(2 * M_PI * u)) * (w - 10)), my - 5, 10, 10, ink); } break; }
         int span = c->max > c->min ? c->max - c->min : 1; double k = (double)(c->value - c->min) / span; k = k < 0 ? 0 : k > 1 ? 1 : k; draw_box(x, my - 4, w, 8, grey(70)); draw_box(x, my - 4, (int)(w * k), 8, ink); break; }
     case K_TEXTBOX: { int on = c == focus; draw_box(x, y, w, h, grey(34)); if (on) frame_box(x, y, w, h, 3, ink); int ox0 = clip_x0, oy0 = clip_y0, ox1 = clip_x1, oy1 = clip_y1; clip_to(x + 20, y, w - 40, h);
-        char dots[600]; if (c->password) { size_t n = utf8_length(s); if (n > 190) n = 190; dots[0] = 0; for (size_t i = 0; i < n; i++) strcat(dots, "\xe2\x80\xa2"); s = dots; }
-        if (c->multiline) { int hh = paragraph(x + 24, y + 20, w - 48, 99, size, 0, s, ink, 0), up = hh > h - 40 ? hh - h + 40 : 0; paragraph(x + 24, y + 20 - up, w - 48, 99, size, 0, s, ink, 1); }
+        char dots[600]; s = box_text(c, dots, sizeof dots); double cx = 0; int line = 0, lh = box_step(c->size); if (on) { box_push(c, s); line = caret_line(c, s, box_caret(c), &cx); }
+        if (c->multiline) { int hh = paragraph(x + 24, y + 20, w - 48, 9999, size, 0, s, ink, 0), up = on ? box_up : hh > h - 40 ? hh - h + 40 : 0; paragraph(x + 24, y + 20 - up, w - 48, 9999, size, 0, s, ink, 1); if (on) draw_box(x + 23 + (int)cx, y + 18 - up + line * lh, 4, lh, ink); }
         else if (!*s && !on && c->hint && *c->hint) { int hx0 = x + 24; if (c->icon >= 0) { vg_icon(c->icon, x + 50, y + h / 2., 20, dim, 1); hx0 = x + 92; } words_cut(hx0, y + (h - 8 * c->size) / 2, x + w - 20 - hx0, size, c->hint, dim); }
-        else { int tw = words_width(size, s), up = on && tw > w - 60 ? tw - w + 60 : 0, ty = y + (h - 8 * c->size) / 2; words(x + 24 - up, ty, size, s, ink); if (on) draw_box(x + 28 - up + tw, y + 24, 4, h - 48, ink); }
+        else { int up = on ? box_up : 0, ty = y + (h - 8 * c->size) / 2; words(x + 24 - up, ty, size, s, ink); if (on) draw_box(x + 25 - up + (int)cx, y + 24, 4, h - 48, ink); }
         clip_x0 = ox0; clip_y0 = oy0; clip_x1 = ox1; clip_y1 = oy1; break; }
     case K_LIST: { int ox0 = clip_x0, oy0 = clip_y0, ox1 = clip_x1, oy1 = clip_y1; clip_to(x, y, w, h); if (c->filled) draw_box(x, y, w, h, grey(20)); if (!c->count && designing) { words(x + 24, y + 30, 5, "rows are added by your code", dim); frame_box(x, y, w, h, 2, grey(48)); }
         for (int i = (int)c->scroll / ROW; i < c->count; i++) { int ry = y + i * ROW - (int)c->scroll; if (ry >= y + h) break; int lit = (press && hy >= ry && hy < ry + ROW) || (!press && i == c->selected); if (lit) draw_box(x, ry, w, ROW, ink); else draw_box(x, ry + ROW - 2, w, 2, grey(48)); words_cut(x + 24, ry + (ROW - 8 * c->size) / 2, w - 48, size, c->items[i], lit ? black : ink); }
@@ -274,8 +297,16 @@ static void draw_control(Control *c) {
 }
 static void veil(void) { if (phone) PUT(UD_VEIL, 0, NULL, 0); else for (size_t i = 0; i < (size_t)PW * PH; i++) px[i] = 0xff000000u | (px[i] >> 2 & 0x3f3f3f); }   /* what lies under a question */
 /* The keyboard is over a part of the screen: the text box being typed into is moved to where it is seen. */
+static int room_moves, page_x, page_y, down_x, down_y;   /* how far the page on the screen is moved, and was when the finger came: a tap counts from there */
+static void make_room_for(const Control *c);
 static void make_room(void) {
-    VX = VY = 0; Control *c = focus; if (!c) return; int left = (int)(cover[0] / Z), right = W - (int)(cover[1] / Z), bottom = H - (int)(cover[2] / Z);
+    static double from_x, from_y, at_x, at_y, t0; static int to_x, to_y; static const Form *was; make_room_for(focus); double now = seconds();
+    if (was != top() || !phone) { was = top(); from_x = at_x = to_x = VX; from_y = at_y = to_y = VY; t0 = 0; }   /* it slides there while the keyboard comes; another page is simply there */
+    if (VX != to_x || VY != to_y) { from_x = at_x; from_y = at_y; to_x = VX; to_y = VY; t0 = now; }
+    double k = (now - t0) / .24; room_moves = k < 1; k = k < 1 ? 1 - (1 - k) * (1 - k) * (1 - k) : 1; at_x = from_x + (to_x - from_x) * k; at_y = from_y + (to_y - from_y) * k; VX = page_x = (int)lround(at_x); VY = page_y = (int)lround(at_y);
+}
+static void make_room_for(const Control *c) {
+    VX = VY = 0; if (!c) return; int left = (int)(cover[0] / Z), right = W - (int)(cover[1] / Z), bottom = H - (int)(cover[2] / Z);
     if (cover[2] && c->y + c->h + 40 > bottom) { VY = c->y + c->h + 40 - bottom; if (VY > c->y - 40) VY = c->y - 40; }
     if (cover[1] && c->x + c->w + 40 > right) { VX = c->x + c->w + 40 - right; if (VX > c->x - 40) VX = c->x - 40; } else if (cover[0] && c->x - 40 < left) VX = c->x - 40 - left;
 }
@@ -285,7 +316,7 @@ typedef struct { int x0, y0, x1, y1; } Piece;
 static Piece piece[PIECES]; static int pieces, turn_ask;
 static void note(double x, double y, double w, double h) { Piece q = {dot_x(x), dot_y(y), dot_x(x + w), dot_y(y + h)}; if (q.x0 < 0) q.x0 = 0; if (q.y0 < 0) q.y0 = 0; if (q.x1 > PW) q.x1 = PW; if (q.y1 > PH) q.y1 = PH; if (pieces < PIECES && q.x0 < q.x1 && q.y0 < q.y1) piece[pieces++] = q; }
 static void note_control(const Control *c) {
-    if (c->kind == K_TIMER || c->kind == K_ACTIVITY) return; if (c->kind != K_LIST) { note(c->x, c->y, c->w, c->h); return; }
+    if (c->kind == K_TIMER || c->kind == K_ACTIVITY || c->kind == K_CALL) return; if (c->kind != K_LIST) { note(c->x, c->y, c->w, c->h); return; }
     for (int i = (int)c->scroll / ROW; i < c->count; i++) { double a = c->y + i * ROW - (int)c->scroll, b = a + ROW; if (a >= c->y + c->h) break; if (a < c->y) a = c->y; if (b > c->y + c->h) b = c->y + c->h; note(c->x, a, c->w, b - a); }
 }
 static int here(const Control *c) { return c->only != (W > H ? 1 : 2); }   /* one that is only for the other way of holding the phone */
@@ -301,17 +332,27 @@ static void put_held(const Control *c) {
     default: return; }
     PUT(UD_HELD, 0, NULL, x - VX, y - VY, w, h);
 }
-static void draw_form(Form *f) { frame_no++;
-    make_room();
-    clip_all(); if (!phone) fill(0, 0, PW, PH, grey(0)); pieces = 0; if (f->title && *f->title) { note(0, 0, W, 90); note(0, 90, W, 160); note(0, 250, W, 60); }
-    if (f->title && *f->title && phone) PUT(UD_HEAD, 0, f->title, (float)((depth > 1) | (back_held ? 2 : 0)));
-    else if (f->title && *f->title) {   /* the head of every page: wordmark, name, two strokes */
+static int headed(const Form *f) { return !f->fullscreen && f->title && *f->title; }
+/* Fullscreen: no heading here, and the shell takes its status bar away. */
+static void full_round(void) { static int was; int is = depth && top() && top()->fullscreen; if (is == was) return; was = is; dirty = 1; say("full %d\n", is); }
+/* How the form in front wants to be held: the shell turns, and sends the new size. */
+static void way_round(void) { static int was = 1; const Form *f = depth ? top() : NULL; int d = f && f->orientation > 0 && f->orientation <= LANDSCAPE_REVERSED ? f->orientation : 0, is = d * 2 + (!f || f->autorotate); if (is == was) return; was = is; say("way %d %d\n", d, is & 1); }
+#define HEAD_END 310
+static void draw_head(Form *f) {
+    if (headed(f) && phone) { PUT(UD_HEAD, 0, f->title, (float)((depth > 1) | (back_held ? 2 : 0))); wide_said = 1; }
+    else if (headed(f)) {   /* the head of every page: wordmark, name, two strokes */
         double x = 55; x += letters(x, 35, 37, "O", 1, grey(255), 1); x += letters(x, 30, 2, "2", 1, grey(255), 1) + 2; letters(x, 35, 37, "RCA", 3, grey(255), 1);
         char low[200]; size_t i = 0; for (; f->title[i] && i + 1 < sizeof low; i++) { unsigned char ch = (unsigned char)f->title[i]; low[i] = ch >= 'A' && ch <= 'Z' ? (char)(ch + 32) : (char)ch; } low[i] = 0;
-        int back = depth > 1 ? 100 : 0; if (back) vg_icon(VI_LEFT, 79, 160, 24, grey(back_held ? 130 : 255), 1); words(55 + back, 100, fit(44, low, W - 110 - back), low, grey(255)); draw_box(55, 280, 66, 4, grey(255)); draw_box(55, 291, 22, 4, grey(255));
+        int back = depth > 1 ? 100 : 0; if (back) vg_icon(VI_LEFT, 79, 160, 24, grey(back_held ? 130 : 255), 1); words(55 + back, 100, fit(44, low, W - 110 - back), low, grey(255)); width_of(100); draw_box(55, 280, 66, 4, grey(255)); draw_box(55, 291, 22, 4, grey(255));
     }
+}
+static void draw_form(Form *f) { frame_no++;
+    make_room();
+    clip_all(); if (!phone) fill(0, 0, PW, PH, grey(0)); pieces = 0; if (headed(f)) { note(0, 0, W, 90); note(0, 90, W, 160); note(0, 250, W, 60); }
+    int over = VY > 0 && headed(f); if (!over) draw_head(f);   /* pushed up by the keyboard, the page goes under its heading */
     if (phone && held && !moved && held->enabled) put_held(held);
     for (int i = 0; i < f->count; i++) if (here(f->controls[i]) && (f->controls[i]->visible || designing)) { note_control(f->controls[i]); draw_control(f->controls[i]); }
+    if (over) { int x = VX, y = VY; VX = VY = 0; draw_box(0, 0, W, HEAD_END, grey(0)); draw_head(f); VX = x; VY = y; }
     if (open_choice) { VX = VY = 0; draw_choice(); }
     if (box_on) { VX = VY = 0; veil(); int th = paragraph(0, 0, W - 110, 14, 6, 0, box, 0, 0), y = 0; draw_box(0, y, W, th + 300, grey(28)); paragraph(55, y + 80, W - 110, 14, 6, 0, box, grey(255), 1); for (int i = 0; i < box_count; i++) { int bx = 55 + i * 324, on = box_held == i + 1; draw_box(bx, y + th + 140, 308, 104, grey((i == 0) != on ? 255 : 58)); middle(bx + 154, y + th + 172, 290, 5, box_label[i], grey((i == 0) != on ? 0 : 255)); } }
 }
@@ -326,7 +367,7 @@ static void arrange(Form *f) {
         if (a & A_RIGHT) { if (a & A_LEFT) c->w += gx; else c->x += gx; } if (a & A_BOTTOM) { if (a & A_TOP) c->h += gy; else c->y += gy; }
         c->put[0] = c->x; c->put[1] = c->y; c->put[2] = c->w; c->put[3] = c->h; c->put[4] = 1; }
 }
-static void letgo(void) { open_choice = NULL; if (held) held->held = 0; held = NULL; back_held = 0; moved = 0; }
+static void letgo(void) { choice_shut(); Control *c = held; if (c) c->held = 0; held = NULL; back_held = 0; moved = 0; if (c) call(c->on_release, c); }
 void show_form(Form *f) {
     if (!f) return; for (int i = 0; i < depth; i++) if (stack[i] == f) { if (depth > i + 1) turn_ask = -1; depth = i + 1; letgo(); focus_on(NULL); dirty = 1; return; }
     if (depth == 16) return; letgo(); focus_on(NULL); stack[depth++] = f; arrange(f); dirty = 1; if (depth > 1) turn_ask = 1;
@@ -343,27 +384,27 @@ static char *quoted(const char **at) {   /* "a \"text\"\n" */
     while (*s && *s != '"' && *s != '\n') { if (*s == '\\' && s[1]) { s++; *w++ = *s == 'n' ? '\n' : *s; s++; } else *w++ = *s++; } *w = 0; if (*s == '"') s++; *at = s; return o;
 }
 static Control *new_control(int kind, const char *name) {
-    Control *c = calloc(1, sizeof *c); if (!c) return NULL; c->kind = kind; c->name = strdup(name); c->visible = c->enabled = 1; c->text = strdup(""); c->max = kind == K_ACTIVITY ? 0 : 100; if (kind == K_ACTIVITY) c->hint = strdup("play"); c->selected = -1; c->interval = kind == K_DRAWLIST ? 130 : 1000; c->size = kind == K_TILE || kind == K_ROW || kind == K_GRID || kind == K_CARD || kind == K_CHOICE ? 6 : kind == K_FACT || kind == K_RING ? 10 : kind == K_LYRICS ? 9 : kind == K_LOG || kind == K_BADGE ? 4 : 5; c->step = 1; c->columns = 2; if (kind == K_TABS) c->selected = 0; if (kind == K_PINDOTS) c->max = 8; if (kind == K_COLOUR) c->max = 0xffffff; if (kind == K_ORCINUS) c->size = 7, c->checked = c->filled = 1; c->shade = 255; c->icon = -1; c->anchor = A_LEFT | A_TOP; return c;
+    Control *c = calloc(1, sizeof *c); if (!c) return NULL; c->kind = kind; c->name = strdup(name); c->visible = c->enabled = 1; c->letter_width = 100; c->text = strdup(""); c->max = kind == K_ACTIVITY ? 0 : 100; if (kind == K_ACTIVITY) c->hint = strdup("play"); if (kind == K_CALL) c->hint = strdup("mute hold"); c->selected = -1; c->interval = kind == K_DRAWLIST ? 130 : 1000; c->size = kind == K_TILE || kind == K_ROW || kind == K_GRID || kind == K_CARD || kind == K_CHOICE ? 6 : kind == K_FACT || kind == K_RING ? 10 : kind == K_LYRICS ? 9 : kind == K_LOG || kind == K_BADGE ? 4 : 5; c->step = 1; c->columns = 2; if (kind == K_TABS) c->selected = 0; if (kind == K_PINDOTS) c->max = 8; if (kind == K_COLOUR) c->max = 0xffffff; if (kind == K_ORCINUS) c->size = 7, c->checked = c->filled = 1; c->shade = 255; c->icon = -1; c->anchor = A_LEFT | A_TOP; return c;
 }
 static void free_form(Form *f) { for (int i = 0; i < f->count; i++) { Control *c = f->controls[i]; list_clear(c); free(c->text); free(c->sub); free(c->unit); free(c->hint); free(c->picture); free(c->data); free(c->rows_at); free(c->saying); free((char *)c->name); free(c); } free(f->controls); free(f->title); free((char *)f->name); free(f); }
 Form *o2_form_read(const char *s, const O2Bind *binds) {
-    Form *f = calloc(1, sizeof *f); if (!f) return NULL; f->dw = DESIGN_W; f->dh = DESIGN_H; f->title = strdup(""); f->name = strdup("form"); Control *c = NULL; const O2Bind *b = NULL;
+    Form *f = calloc(1, sizeof *f); if (!f) return NULL; f->autorotate = 1; f->dw = DESIGN_W; f->dh = DESIGN_H; f->title = strdup(""); f->name = strdup("form"); Control *c = NULL; const O2Bind *b = NULL;
     while (*s) {
         const char *line = s, *nl = strchr(s, '\n'); s = nl ? nl + 1 : s + strlen(s); char word[40] = "", name[64] = ""; int n = 0;
         if (sscanf(line, "%39[^ \n]%n", word, &n) == 1 && line[0] != ' ' && line[0] != '\n') {   /* a new thing begins at the edge */
             if (word[0] == '#') continue; sscanf(line + n, " %63[^ \n]", name); if (!strcmp(word, "form")) { free((char *)f->name); f->name = strdup(name); c = NULL; continue; }
             int k = -1; for (int i = 0; i < K_ALL; i++) if (!strcmp(word, kinds[i])) k = i; if (k < 0 || !(c = new_control(k, name))) { c = NULL; continue; }
             c->form = f; Control **all = realloc(f->controls, (size_t)(f->count + 1) * sizeof *all); if (!all) break; f->controls = all; all[f->count++] = c;
-            b = NULL; for (const O2Bind *q = binds; q && q->name; q++) if (!strcmp(q->name, name)) b = q; if (b) { if (b->where) *b->where = c; c->on_click = b->click; c->on_changed = b->changed; c->on_tick = b->tick; c->on_paint = b->paint; c->on_measure = b->measure; c->on_touch = b->touch; c->on_pinch = b->pinch; }
+            b = NULL; for (const O2Bind *q = binds; q && q->name; q++) if (!strcmp(q->name, name)) b = q; if (b) { if (b->where) *b->where = c; c->on_click = b->click; c->on_changed = b->changed; c->on_tick = b->tick; c->on_paint = b->paint; c->on_measure = b->measure; c->on_touch = b->touch; c->on_pinch = b->pinch; c->on_hold = b->hold; c->on_twice = b->twice; c->on_press = b->press; c->on_release = b->release; c->on_enter = b->enter; c->on_focus = b->focus; c->on_leave = b->leave; c->on_scrolled = b->scrolled; c->on_end = b->end; c->on_open = b->open; c->on_shut = b->shut; }
             continue; }
         if (sscanf(line, " %39[^ \n]%n", word, &n) != 1) continue; const char *v = line + n; int i = atoi(v); char rest[40] = ""; sscanf(v, " %39[^ \n]", rest);
-        if (!c) { if (!strcmp(word, "title")) { char *q = quoted(&v); if (q) { free(f->title); f->title = q; } } else if (!strcmp(word, "size")) sscanf(v, "%d %d", &f->dw, &f->dh); else if (!strcmp(word, "landscape")) sscanf(v, "%d %d", &f->lw, &f->lh); continue; }
+        if (!c) { if (!strcmp(word, "title")) { char *q = quoted(&v); if (q) { free(f->title); f->title = q; } } else if (!strcmp(word, "size")) sscanf(v, "%d %d", &f->dw, &f->dh); else if (!strcmp(word, "fullscreen")) f->fullscreen = atoi(v); else if (!strcmp(word, "autorotate")) f->autorotate = atoi(v); else if (!strcmp(word, "orientation")) f->orientation = !strncmp(rest, "portrait", 8) ? strcmp(rest, "portrait") ? PORTRAIT_REVERSED : PORTRAIT : !strncmp(rest, "landscape", 9) ? strcmp(rest, "landscape") ? LANDSCAPE_REVERSED : LANDSCAPE : 0; else if (!strcmp(word, "landscape")) sscanf(v, "%d %d", &f->lw, &f->lh); continue; }
         if (!strcmp(word, "at")) sscanf(v, "%d %d %d %d", &c->dx, &c->dy, &c->dw, &c->dh); else if (!strcmp(word, "wide")) sscanf(v, "%d %d %d %d", &c->lx, &c->ly, &c->lw, &c->lh); else if (!strcmp(word, "only")) c->only = !strcmp(rest, "portrait") ? 1 : !strcmp(rest, "landscape") ? 2 : 0; else if (!strcmp(word, "text")) { char *q = quoted(&v); if (q) { free(c->text); c->text = q; } }
         else if (!strcmp(word, "sub") || !strcmp(word, "unit") || !strcmp(word, "hint")) { char *q = quoted(&v), **to = *word == 's' ? &c->sub : *word == 'u' ? &c->unit : &c->hint; if (q) { free(*to); *to = q; } }
         else if (!strcmp(word, "picture")) { char *q = quoted(&v); if (q) set_picture(c, q); free(q); } else if (!strcmp(word, "selected")) c->selected = i; else if (!strcmp(word, "stay")) c->stay = i; else if (!strcmp(word, "step")) c->step = i; else if (!strcmp(word, "columns")) c->columns = i < 1 ? 1 : i > 8 ? 8 : i; else if (!strcmp(word, "pin")) c->pin = i; else if (!strcmp(word, "letters")) c->letters = i;
         else if (!strcmp(word, "rows")) { char *q; while ((q = quoted(&v))) { list_add(c, "%s", q); free(q); } }
         else if (!strcmp(word, "value")) c->value = i; else if (!strcmp(word, "min")) c->min = i; else if (!strcmp(word, "max")) c->max = i; else if (!strcmp(word, "checked")) c->checked = i; else if (!strcmp(word, "visible")) c->visible = i; else if (!strcmp(word, "enabled")) c->enabled = i;
-        else if (!strcmp(word, "interval")) c->interval = i < 10 ? 10 : i; else if (!strcmp(word, "fontsize")) c->size = i < 2 ? 2 : i > 26 ? 26 : i; else if (!strcmp(word, "shade")) c->shade = i < 0 ? 0 : i > 255 ? 255 : i; else if (!strcmp(word, "filled")) c->filled = i; else if (!strcmp(word, "heading")) c->heading = i; else if (!strcmp(word, "multiline")) c->multiline = i; else if (!strcmp(word, "password")) c->password = i;
+        else if (!strcmp(word, "interval")) c->interval = i < 10 ? 10 : i; else if (!strcmp(word, "fontsize")) c->size = i < 2 ? 2 : i > 26 ? 26 : i; else if (!strcmp(word, "shade")) c->shade = i < 0 ? 0 : i > 255 ? 255 : i; else if (!strcmp(word, "filled")) c->filled = i; else if (!strcmp(word, "heading")) c->heading = i; else if (!strcmp(word, "letterwidth")) c->letter_width = i < 0 ? 0 : i > 100 ? 100 : i; else if (!strcmp(word, "multiline")) c->multiline = i; else if (!strcmp(word, "password")) c->password = i;
         else if (!strcmp(word, "align")) c->align = !strcmp(rest, "center") ? 1 : !strcmp(rest, "right") ? 2 : 0; else if (!strcmp(word, "icon")) c->icon = icon_of(rest); else if (!strcmp(word, "face")) { set_face(c, rest); c->blink = 0; } else if (!strcmp(word, "anchor")) c->anchor = (strstr(v, "left") ? A_LEFT : 0) | (strstr(v, "right") ? A_RIGHT : 0) | (strstr(v, "top") ? A_TOP : 0) | (strstr(v, "bottom") ? A_BOTTOM : 0);
     }
     arrange(f); return f;
@@ -372,7 +413,7 @@ Form *o2_form_read(const char *s, const O2Bind *binds) {
 /* ---- touches and keys ---- */
 static int touchable(const Control *c) {
     if (!c->visible || !c->enabled) return 0;
-    switch (c->kind) { case K_LABEL: case K_PROGRESS: case K_TIMER: case K_ACTIVITY: case K_PINDOTS: case K_FACT: case K_RING: case K_CHART: case K_WAVE: case K_SIGNAL: case K_BATTERY: case K_BADGE: case K_LINE: case K_CARD: return 0; case K_ICON: case K_PICTURE: case K_FACE: case K_ORCINUS: return c->on_click != NULL; } return 1;
+    switch (c->kind) { case K_LABEL: case K_PROGRESS: case K_TIMER: case K_ACTIVITY: case K_CALL: case K_PINDOTS: case K_FACT: case K_RING: case K_CHART: case K_WAVE: case K_SIGNAL: case K_BATTERY: case K_BADGE: case K_LINE: case K_CARD: case K_ICON: case K_PICTURE: case K_FACE: case K_ORCINUS: return c->on_click || c->on_hold || c->on_twice || c->on_press || c->on_release; } return 1;
 }
 static Control *under(int x, int y) { Form *f = top(); if (f) for (int i = f->count - 1; i >= 0; i--) { Control *c = f->controls[i]; if (here(c) && touchable(c) && x >= c->x && x < c->x + c->w && y >= c->y && y < c->y + c->h) return c; } return NULL; }
 static void canvas_touch(Control *c, int down) { c->touch_x = hx - c->x; c->touch_y = hy - c->y; c->touch_down = down; call(c->on_touch, c); }
@@ -391,17 +432,46 @@ static void feel(const char *how) { if (phone) say("feel %s\n", how); }   /* the
 static void detent(const Control *c) {
     static const Control *who; static int row; if (c->kind != K_LIST) return; int r = (int)floor(c->scroll / ROW); if (who == c && r != row) feel("detent"); who = c; row = r;
 }
+/* A finger that stays where it is for half a second: the thing is held, and not tapped. */
+static double down_at, tapped_at; static int hold_off, tapped_row; static Control *tapped_last;   /* hold_off 1: it has moved, 2: it was held */
+static double holding(double now) {
+    Control *c = held; if (!c || !c->on_hold || hold_off || moved || two_down) return now + 60; if (now < down_at + .5) return down_at + .5;
+    hold_off = 2; if (tapped_on(c, sx, sy)) { feel("select"); call(c->on_hold, c); } return now;
+}
+static void go_back(void) {   /* the arrow, or the swipe */
+    Form *f = top(); if (f && f->on_back) { f->keep_open = 0; f->on_back(f); dirty = 1; int stays = f->keep_open || f != top(); f->keep_open = 0; if (stays) return; }
+    if (phone && depth == 1) say("leave\n"); else close_form();
+}
+/* Which form is on the screen now, and how big that is. */
+static void watch_form(void) {
+    static Form *was; static int w, h; if (designing) return; Form *f = unseen ? NULL : top(), *old = was;
+    if (f != was) { was = f; w = W; h = H; if (old && old->on_hidden) old->on_hidden(old); if (f && f == top() && f->on_shown) f->on_shown(f); dirty = 1; }
+    else if (f && (w != W || h != H)) { w = W; h = H; if (f->on_resized) f->on_resized(f); dirty = 1; }
+}
+static void watch_list(Control *c) {   /* it was moved, by a finger or by code */
+    if (c->scroll == c->scroll_was) return; c->scroll_was = c->scroll; double most = list_most(c); int end = most > 0 && c->scroll >= most - 1 && c->end_was != most; if (end) c->end_was = most; else if (c->scroll < most - ROW) c->end_was = 0;
+    if (c->on_scrolled) { c->row = row_here(c, c->x + 1, c->y + 1); call(c->on_scrolled, c); } if (end) call(c->on_end, c);
+}
 static void touch(int what, int x, int y) {   /* 0 down, 1 move, 2 up, 3 taken away */
-    Control *c; dirty = 1; x = (int)(x / Z); y = (int)(y / Z); if (!box_on) { x += VX; y += VY; } if (box_on) { if (what == 0 || what == 1) box_held = box_button(x, y); else { int i = box_held; box_held = 0; if (what == 2 && i) feel("select"), box_close(i); } return; } if (open_choice) { choice_touch(what, x, y); if (!open_choice) feel("select"); return; }
-    if (what == 0) { hx = sx = last_y = x; hy = sy = y; last_y = y; last_t = seconds(); moved = 0; Form *f = top(); back_held = depth > 1 && f && f->title && *f->title && (phone && W > H ? x > 200 && x < 480 && y < 110 : x < 150 && y > 100 && y < 220); held = c = back_held ? NULL : under(x, y); if (!c || c->kind != K_TEXTBOX) focus_on(NULL); if (!c) return; c->held = 1; if (drags(c->kind)) drag_to(c, x, y, 1); else if (scrolls(c->kind)) { scroll0 = c->scroll; moved = fabs(c->speed) > 60; c->speed = 0; }   /* a finger that stops the list presses nothing */ else if (c->kind == K_CANVAS) canvas_touch(c, 1); return; }
-    c = held; if (what == 1) { hx = x; hy = y; if (back_held && (abs(x - sx) > 90 || abs(y - sy) > 90)) back_held = 0; if (!c) return; if (two_down && c->kind == K_CANVAS && c->on_pinch) { two_moved(); return; }
+    Control *c; dirty = 1; x = (int)(x / Z); y = (int)(y / Z); if (what == 0) { down_x = page_x; down_y = page_y; } if (!box_on && !open_choice) { x += down_x; y += down_y; } if (box_on) { if (what == 0 || what == 1) box_held = box_button(x, y); else { int i = box_held; box_held = 0; if (what == 2 && i) feel("select"), box_close(i); } return; } if (open_choice) { choice_touch(what, x, y); if (!open_choice) feel("select"); return; }
+    if (what == 0) { hold_off = 0; down_at = seconds(); hx = sx = last_y = x; hy = sy = y; last_y = y; last_t = seconds(); moved = 0; Form *f = top(); back_held = depth > 1 && f && headed(f) && (phone && W > H ? x - down_x > 200 && x - down_x < 480 && y - down_y < 110 : x - down_x < 150 && y - down_y > 100 && y - down_y < 220); held = c = back_held || (f && down_y > 0 && headed(f) && y - down_y < HEAD_END) ? NULL : under(x, y); if (!c) return; c->held = 1; if (c->on_press) { call(c->on_press, c); if (held != c) return; }   /* the cursor stays where it is: only its own key, the back swipe, Home and Bixby put the keyboard away */ if (drags(c->kind)) drag_to(c, x, y, 1); else if (scrolls(c->kind)) { scroll0 = c->scroll; moved = fabs(c->speed) > 60; c->speed = 0; }   /* a finger that stops the list presses nothing */ else if (c->kind == K_CANVAS) canvas_touch(c, 1); return; }
+    c = held; if (what == 1) { hx = x; hy = y; if (!hold_off && (two_down || abs(x - sx) > 25 || abs(y - sy) > 25)) hold_off = 1; if (back_held && (abs(x - sx) > 90 || abs(y - sy) > 90)) back_held = 0; if (!c) return; if (two_down && c->kind == K_CANVAS && c->on_pinch) { two_moved(); return; }
         if (drags(c->kind)) drag_to(c, x, y, 0); else if (c->kind == K_CANVAS) canvas_touch(c, 1); else if (scrolls(c->kind)) { if (abs(y - sy) > 8) moved = 1; if (moved) { double most = list_most(c), now = seconds(), dt = now - last_t; c->scroll = scroll0 + sy - y; c->scroll = c->scroll < 0 ? 0 : c->scroll > most ? most : c->scroll; if (dt > .002) { if (dt < .2) c->speed = .4 * c->speed + .6 * (last_y - y) / dt; last_y = y; last_t = now; } detent(c); } }
         else moved = !(x >= c->x - 30 && x < c->x + c->w + 30 && y >= c->y - 30 && y < c->y + c->h + 30); return; }
-    two_gone(0); int was_back = back_held, was_moved = moved; if (c && c->kind == K_CANVAS) { canvas_touch(c, 0); } if (held != c) return; letgo(); if (what == 3) return; if (was_back) { feel("back"); close_form(); return; } if (!c || was_moved) { if (c && scrolls(c->kind) && seconds() - last_t > .1) c->speed = 0; return; }
+    two_gone(0); int was_back = back_held, was_moved = moved; if (c && c->kind == K_CANVAS) { canvas_touch(c, 0); } if (held != c) return; Form *f = top(); letgo(); if (what == 3 || hold_off == 2 || f != top()) return; if (was_back) { feel("back"); go_back(); return; } if (!c || was_moved) { if (c && scrolls(c->kind) && seconds() - last_t > .1) c->speed = 0; return; }
     int was = turn_ask, on = c->checked; tapped(c, x, y); if (c->kind != K_TEXTBOX && c->kind != K_CANVAS && c->kind != K_LABEL && depth) feel(turn_ask != was && turn_ask ? turn_ask > 0 ? "open" : "back" : c->kind == K_SWITCH || c->kind == K_TOGGLE || c->kind == K_CHECK ? on ? "toggle_off" : "toggle_on" : c->kind == K_KEYPAD ? "key" : "select");
+    if (!c->on_twice || hold_off || f != top()) return; double now = seconds(); if (tapped_last == c && tapped_row == c->row && now - tapped_at < .4) { tapped_last = NULL; call(c->on_twice, c); } else { tapped_last = c; tapped_row = c->row; tapped_at = now; }
 }
-static void typed(const char *s) { Control *c = focus; if (!c || !*s) return; size_t a = strlen(c->text), b = strlen(s); if (a + b > 60000) return; char *n = malloc(a + b + 1); if (!n) return; memcpy(n, c->text, a); memcpy(n + a, s, b + 1); free(c->text); c->text = n; call(c->on_changed, c); }
-static void pressed(const char *k) { Control *c = focus; if (!c) return; if (!strcmp(k, "backspace")) { if (*c->text) { utf8_erase(c->text); call(c->on_changed, c); } } else if (!strcmp(k, "enter")) { if (c->multiline) typed("\n"); else { focus_on(NULL); call(c->on_click, c); } } }
+static void typed(const char *s) {
+    Control *c = focus; if (!c || !*s) return; size_t a = strlen(c->text), b = strlen(s); if (a + b > 60000) return; char *n = malloc(a + b + 1); if (!n) return; if (caret > a) caret = a;
+    memcpy(n, c->text, caret); memcpy(n + caret, s, b); memcpy(n + caret + b, c->text + caret, a - caret + 1); free(c->text); c->text = n; caret += b; dirty = 1; call(c->on_changed, c);
+}
+static void pressed(const char *k) {
+    Control *c = focus; if (!c || caret_key(c, k)) return; size_t to;
+    if (!strcmp(k, "backspace")) { if (caret) { to = caret_prev(c->text, caret); caret_cut(c, to, caret); dirty = 1; call(c->on_changed, c); } }
+    else if (!strcmp(k, "delete")) { if (c->text[caret]) { to = caret; caret_cut(c, to, caret_next(c->text, to)); dirty = 1; call(c->on_changed, c); } }
+    else if (!strcmp(k, "enter")) { if (c->multiline) typed("\n"); else call(c->on_enter ? c->on_enter : c->on_click, c); }   /* Click: what it was called before */
+}
 
 /* ---- the loop ---- */
 static char *shared; static size_t shared_size; static int picture;
@@ -461,16 +531,16 @@ static int can_show(void) { return top() && (phone ? drawn >= 0 && !unseen && !l
 static void show(int fresh) {
     if (!phone) { const uint32_t *last = (uint32_t *)(shared + (picture ? shared_size / 2 : 0)); picture ^= 1; draw_next((uint32_t *)(shared + (picture ? shared_size / 2 : 0)), last, fresh); say("frame %d %d %d\n", picture, PW, PH); return; }
     if (box_due) { box_due = 0; say("ask %s\t%s\n", box_words, box); }
-    if (turn_ask && drawn) say("turn %d\n", turn_ask); turn_ask = 0; drawn = 1; list_n = 0; clip_all(); int all[4] = {clip_x0, clip_y0, clip_x1, clip_y1}; memcpy(list_clip, all, sizeof all); draw_form(top()); VX = VY = 0;
+    if (turn_ask && drawn) say("turn %d\n", turn_ask); turn_ask = 0; drawn = 1; list_n = 0; clip_all(); int all[4] = {clip_x0, clip_y0, clip_x1, clip_y1}; memcpy(list_clip, all, sizeof all); wide_said = 1; draw_form(top()); VX = VY = 0;
     static uint32_t part[8001]; for (int at = 0; at < list_n || !at;) { int k = list_n - at < 8000 ? list_n - at : 8000; memcpy(part, (char[]){'L', at + k >= list_n ? '1' : '0', (char)sizes, 0}, 4); memcpy(part + 1, list + at, (size_t)k * 4); if (send(out_fd, part, (size_t)(k + 1) * 4, MSG_NOSIGNAL) < 0 && errno != EINTR) { leaving = 1; return; } at += k; if (!k) break; }
     list_waits = 1;
 }
 static char buf[262144]; static size_t have;
 static void hear(char *l) {
     int a, b, z; if (sscanf(l, "size %d %d %d", &a, &b, &z) == 3 && phone) phone_screen(a, b, z / 1000.); else if (sscanf(l, "size %d %d %d", &a, &b, &z) >= 2) { if (sscanf(l, "size %*d %*d %d", &z) == 1 && z > 100) Z = z / 1000.; screen(a, b); }
-    else if (!strcmp(l, "drawn")) list_waits = 0; else if (sscanf(l, "answer %d", &a) == 1) box_close(a); else if (sscanf(l, "seen %d", &a) == 1) { unseen = !a; list_waits = 0; dirty = 1; } else if (sscanf(l, "cover %d %d %d", &cover[0], &cover[1], &cover[2]) == 3) dirty = 1; else if (!strcmp(l, "unfocus")) focus_on(NULL); else if (sscanf(l, "down %d %d", &a, &b) == 2) touch(0, a, b); else if (sscanf(l, "move %d %d", &a, &b) == 2) touch(1, a, b); else if (sscanf(l, "two %d %d", &a, &b) == 2) { two_x = a / Z + VX; two_y = b / Z + VY; two_down = 1; two_moved(); } else if (!strcmp(l, "one")) two_gone(1); else if (!strncmp(l, "gps ", 4)) gps_refused(); else if (!strncmp(l, "opened ", 7)) { if (note_opened) note_opened(l + 7); dirty = 1; } else if (sscanf(l, "up %d %d", &a, &b) == 2) touch(2, a, b); else if (!strcmp(l, "cancel")) touch(3, 0, 0);
-    else if (sscanf(l, "wheel %d %d", &a, &b) == 2) { char *r = strrchr(l, ' '); Control *c = under((int)(a / Z) + VX, (int)(b / Z) + VY); if (c && scrolls(c->kind) && r && !held && !box_on) { double most = list_most(c), to = c->scroll + atoi(r); c->speed = 0; c->scroll = to < 0 ? 0 : to > most ? most : to; dirty = 1; } else if (c && c->kind == K_CANVAS && c->on_pinch && c->enabled && r && !held && !box_on) { dirty = 1; pinched(c, pow(2, -atoi(r) / 400.), a / Z + VX, b / Z + VY, 0, 0); } }
-    else if (!strncmp(l, "text ", 5)) typed(l + 5); else if (!strncmp(l, "press ", 6)) pressed(l + 6); else if (!strncmp(l, "media ", 6)) med_heard(l + 6); else if (!strcmp(l, "back")) { if (open_choice) open_choice = NULL, dirty = 1; else if (box_on) box_close(0); else if (phone && depth == 1) say("leave\n"); else close_form(); } else if (!strcmp(l, "quit")) { while (depth) close_form(); leaving = 1; }
+    else if (!strcmp(l, "drawn")) list_waits = 0; else if (sscanf(l, "answer %d", &a) == 1) box_close(a); else if (sscanf(l, "seen %d", &a) == 1) { unseen = !a; list_waits = 0; dirty = 1; } else if (sscanf(l, "cover %d %d %d", &cover[0], &cover[1], &cover[2]) == 3) dirty = 1; else if (!strcmp(l, "unfocus")) focus_on(NULL); else if (sscanf(l, "down %d %d", &a, &b) == 2) touch(0, a, b); else if (sscanf(l, "move %d %d", &a, &b) == 2) touch(1, a, b); else if (sscanf(l, "two %d %d", &a, &b) == 2) { two_x = a / Z + down_x; two_y = b / Z + down_y; two_down = 1; two_moved(); } else if (!strcmp(l, "one")) two_gone(1); else if (!strncmp(l, "gps ", 4)) gps_refused(); else if (!strncmp(l, "opened ", 7)) { if (note_opened) note_opened(l + 7); dirty = 1; } else if (sscanf(l, "up %d %d", &a, &b) == 2) touch(2, a, b); else if (!strcmp(l, "cancel")) touch(3, 0, 0);
+    else if (sscanf(l, "wheel %d %d", &a, &b) == 2) { char *r = strrchr(l, ' '); Control *c = under((int)(a / Z) + page_x, (int)(b / Z) + page_y); if (c && scrolls(c->kind) && r && !held && !box_on) { double most = list_most(c), to = c->scroll + atoi(r); c->speed = 0; c->scroll = to < 0 ? 0 : to > most ? most : to; dirty = 1; } else if (c && c->kind == K_CANVAS && c->on_pinch && c->enabled && r && !held && !box_on) { dirty = 1; pinched(c, pow(2, -atoi(r) / 400.), a / Z + page_x, b / Z + page_y, 0, 0); } }
+    else if (!strncmp(l, "text ", 5)) typed(l + 5); else if (!strncmp(l, "press ", 6)) pressed(l + 6); else if (!strncmp(l, "media ", 6)) med_heard(l + 6); else if (!strncmp(l, "call ", 5)) call_heard(l + 5); else if (!strcmp(l, "back")) { if (open_choice) choice_shut(), dirty = 1; else if (box_on) box_close(0); else go_back(); } else if (!strcmp(l, "quit")) { while (depth) close_form(); leaving = 1; }
 }
 static int take(void) {   /* 0: whoever shows us is gone */
     if (phone) { ssize_t n; int any = 0; while ((n = recv(in_fd, buf, sizeof buf - 1, MSG_DONTWAIT)) > 0) { buf[n] = 0; hear(buf); any = 1; if (leaving) break; } return any || (n < 0 && (errno == EAGAIN || errno == EINTR)); }
@@ -482,13 +552,15 @@ static int take(void) {   /* 0: whoever shows us is gone */
     have -= (size_t)(at - buf); memmove(buf, at, have); if (have == sizeof buf - 1) have = 0; return 1;
 }
 static double moving(double now) {   /* timers, lists still rolling, busy dots. When to come back */
-    double next = now + 60; Form *f = top(); static double was; double dt = now - was; was = now; if (dt > .1) dt = .016; if (!f || designing) return next;
+    double next = now + 60; Form *f = top(); static double was; double dt = now - was; was = now; if (dt > .1) dt = .016; if (!f || designing) return next; next = fmin(next, holding(now)); if (f != top()) return now;
     for (int i = 0; i < f->count && f == top(); i++) { Control *c = f->controls[i];
         if (c->kind == K_TIMER && c->enabled) { if (now >= c->next) { c->next = now + c->interval / 1000.; call(c->on_tick, c); } if (c->next < next) next = c->next; }
         else if (unseen) continue; else if (c->kind == K_LYRICS && c != held && !c->speed && c->goal != c->selected + 1) { double to = lyric_goal(c); c->scroll += (to - c->scroll) * (1 - exp(-dt * 9)); if (fabs(to - c->scroll) < 1) { c->scroll = to; c->goal = c->selected + 1; } dirty = 1; next = fmin(next, now + (phone ? .1 : .016)); }
         else if (scrolls(c->kind) && c->speed && c != held) { double most = list_most(c); c->scroll += c->speed * dt; c->speed *= exp(-dt * 2.5); if (c->scroll < 0 || c->scroll > most) { c->scroll = c->scroll < 0 ? 0 : most; c->speed = 0; } if (fabs(c->speed) < 5) c->speed = 0; detent(c); dirty = 1; if (c->speed) next = fmin(next, now + (phone ? .1 : .016)); }   /* on the phone "drawn" wakes it: a step for every picture shown */
         else if (c->kind == K_ORCINUS && c->visible) { double at = orc_tick(c, now); if (at < next) next = at; }
         else if (c->kind == K_PROGRESS && c->value < 0 && c->visible) { dirty = 1; next = fmin(next, now + .033); } }
+    for (int i = 0; i < f->count && f == top(); i++) if (scrolls(f->controls[i]->kind) && (f->controls[i]->on_scrolled || f->controls[i]->on_end)) watch_list(f->controls[i]);
+    if (room_moves && !unseen) { dirty = 1; next = fmin(next, now + .1); }   /* "drawn" wakes it sooner */
     if (toast_until) { if (now >= toast_until) toast_until = 0, dirty = 1; else next = fmin(next, toast_until); }
     return next;
 }
@@ -502,6 +574,6 @@ int o2_run(Form *first) {
         if (connect(in_fd, (void *)&a, sizeof a)) { fprintf(stderr, "the O2RCA shell does not answer: %s\n", strerror(errno)); return 1; }
         const char *id = getenv("O2APP_ID"), *try = getenv("O2APP_TRY"), *name = getenv("O2APP_NAME"); say("hello %s %d %s\n", id ? id : "app", try && *try == '1', name ? name : id ? id : "app"); }
     designing = !first; if (first) { hold_for_debugger(); catch_falls(); watched(1); } world_begins(); if (first) show_form(first);
-    while (!leaving) { lent_back(); double now = seconds(), next = med_tick(now, moving(now)); if (o2_also) next = fmin(next, o2_also(now)); if (leaving) break; if ((dirty || (turning && now >= turn_next)) && can_show()) { int fresh = dirty; dirty = 0; turn_next = now + .0155; show(fresh); } if (dirty && can_show()) next = now; if (turning && can_show()) next = fmin(next, turn_next); int ms = (int)ceil((next - seconds()) * 1000); struct pollfd p[2] = {{in_fd, POLLIN, 0}, {bell, POLLIN, 0}}; watched(0); int r = poll(p, 2, ms < 0 ? 0 : ms); watched(1); if (r > 0 && p[1].revents) world_said(); if (leaving) break; if (r > 0 && p[0].revents && !take()) { while (depth) close_form(); break; } if (r < 0 && errno != EINTR) break; }
-    while (depth) close_form(); world_ends(); say("bye\n"); return 0;
+    while (!leaving) { lent_back(); watch_form(); double now = seconds(), next = med_tick(now, moving(now)); call_round(); full_round(); way_round(); if (o2_also) next = fmin(next, o2_also(now)); if (leaving) break; if ((dirty || (turning && now >= turn_next)) && can_show()) { int fresh = dirty; dirty = 0; turn_next = now + .0155; show(fresh); } if (dirty && can_show()) next = now; if (turning && can_show()) next = fmin(next, turn_next); int ms = (int)ceil((next - seconds()) * 1000); struct pollfd p[2] = {{in_fd, POLLIN, 0}, {bell, POLLIN, 0}}; watched(0); int r = poll(p, 2, ms < 0 ? 0 : ms); watched(1); if (r > 0 && p[1].revents) world_said(); if (leaving) break; if (r > 0 && p[0].revents && !take()) { while (depth) close_form(); break; } if (r < 0 && errno != EINTR) break; }
+    while (depth) close_form(); watch_form(); call_off(); world_ends(); say("bye\n"); return 0;
 }

@@ -114,3 +114,25 @@ void form1_load(Form form)
 {
 	label1.Text = DateTime.Now.ToString("d.MM.yyyy");
 }
+////
+void ada_calls(void)                       /* your server says so */
+////
+void AdaCalls()                            // your server says so
+{
+	call1.Text = "Ada";
+	call1.State = CallState.Incoming;
+}
+
+void call1_changed(Control sender)         // the user did something
+{
+	if (sender.Key == 'a') Toast("answered: connect the sound");
+	if (call1.State == CallState.Held) Toast("send no sound now");
+	if (call1.State == CallState.None) Toast("hung up: tell the other side");
+}
+
+void call1_click(Control sender)
+{
+	if (sender.Key == 'm') Toast(call1.Muted ? "microphone off" : "microphone on");
+}
+
+void AdaHangsUp() { call1.State = CallState.None; }

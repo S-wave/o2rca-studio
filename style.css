@@ -10,7 +10,7 @@ window.studio, .studio popover > contents { background: #000; color: #eee; }
 .studio notebook > header tab:checked button { color: #000; }
 .studio notebook > header tab button { min-height: 16px; min-width: 16px; padding: 0; margin-left: 6px; }
 .studio button { border-radius: 0; box-shadow: none; }
-.studio headerbar button { background: #1c1c1c; border: none; color: #fff; padding: 4px 12px; }
+.studio headerbar button { background: #1c1c1c; border: none; color: #fff; padding: 4px 9px; }
 .studio headerbar button:hover { background: #333; }
 .studio headerbar button:disabled { color: #666; background: #101010; }
 .studio headerbar windowcontrols button { padding: 4px; background: none; }
@@ -46,3 +46,9 @@ window.phone { background: #000; }
 .mediabar { background: #111; color: #fff; padding: 10px 14px; } .mediabar .name { font-size: 16px; } .mediabar .dim { color: #999; } .mediabar button { border-radius: 0; background: #222; border: none; box-shadow: none; color: #fff; padding: 4px 10px; min-height: 26px; } .mediabar button.lit { background: #fff; color: #000; }
 .reports .title { font-size: 18px; } .reports .dim { color: #999; } .reports .code { font-family: "JetBrains Mono", "Source Code Pro", monospace; font-size: 13px; } .reports .in { color: #999; margin-left: 12px; } .reports button.step { background: none; border: none; box-shadow: none; padding: 3px 12px; } .reports button.step:hover { background: #333; }
 .phone-number { font-size: 56px; letter-spacing: 8px; }
+.studio .finder { background: #151515; padding: 6px 8px; border-bottom: 1px solid #2a2a2a; } .studio .finder label.dim { padding: 0 10px; }
+.studio .places label.what { font: 13px "JetBrains Mono", "Source Code Pro", monospace; color: #bbb; } .studio .places > row { padding: 2px 12px; } .studio .places > row:selected { background: #333; }
+.studio .palette > contents { padding: 8px; background: #0b0b0b; } .studio .palette entry { border-radius: 0; background: #1c1c1c; border: none; box-shadow: none; outline: none; color: #fff; font-size: 16px; padding: 5px 10px; } .studio .palette row:selected label.dim { color: #555; }
+.studio headerbar menubutton > button { background: #1c1c1c; } .studio popover.menu modelbutton { border-radius: 0; } .studio popover.menu modelbutton:hover { background: #333; }
+/* The words on a button have the button's colour, whatever the desktop's theme says about them. */
+.studio button label { color: inherit; }
